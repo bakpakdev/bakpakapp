@@ -31,6 +31,9 @@ struct ListingPhotoCropView: View {
     let source: UIImage
     let onCancel: () -> Void
     let onComplete: (UIImage) -> Void
+    /// Profile photo mode: square crop shown through a round frame, no ratio or rotate
+    /// controls, just move and pinch to scale.
+    var circular = false
 
     @Environment(\.campusTheme) private var campusTheme
 
@@ -77,25 +80,35 @@ struct ListingPhotoCropView: View {
 
                         // Dim outside crop
                         Rectangle()
-                            .fill(Color.black.opacity(0.55))
+                            .fill(Color.black.opacity(circular ? 0.65 : 0.55))
                             .mask(
-                                CropHoleMask(cropSize: crop)
+                                CropHoleMask(cropSize: crop, circular: circular)
                                     .fill(style: FillStyle(eoFill: true))
                             )
                             .allowsHitTesting(false)
 
-                        RoundedRectangle(cornerRadius: 2, style: .continuous)
-                            .stroke(Color.white.opacity(0.95), lineWidth: 1.5)
-                            .frame(width: crop.width, height: crop.height)
-                            .allowsHitTesting(false)
+                        if circular {
+                            Circle()
+                                .stroke(Color.white.opacity(0.95), lineWidth: 1.5)
+                                .frame(width: crop.width, height: crop.height)
+                                .allowsHitTesting(false)
+                        } else {
+                            RoundedRectangle(cornerRadius: 2, style: .continuous)
+                                .stroke(Color.white.opacity(0.95), lineWidth: 1.5)
+                                .frame(width: crop.width, height: crop.height)
+                                .allowsHitTesting(false)
 
-                        // Rule-of-thirds guides
-                        CropGuides()
-                            .stroke(Color.white.opacity(0.35), lineWidth: 0.5)
-                            .frame(width: crop.width, height: crop.height)
-                            .allowsHitTesting(false)
+                            // Rule-of-thirds guides
+                            CropGuides()
+                                .stroke(Color.white.opacity(0.35), lineWidth: 0.5)
+                                .frame(width: crop.width, height: crop.height)
+                                .allowsHitTesting(false)
+                        }
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    // Pin to the reader's size: a wide photo scaled to fill the crop is
+                    // wider than the screen and would otherwise widen the stack and push
+                    // the crop frame off-center.
+                    .frame(width: geo.size.width, height: geo.size.height)
                     .clipped()
                     .onAppear {
                         viewportSize = geo.size
@@ -118,7 +131,7 @@ struct ListingPhotoCropView: View {
                 controls
             }
             .background(Color.black.ignoresSafeArea())
-            .navigationTitle("Adjust photo")
+            .navigationTitle(circular ? "Move and scale" : "Adjust photo")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -144,6 +157,36 @@ struct ListingPhotoCropView: View {
 
     private var controls: some View {
         VStack(spacing: 14) {
+            if circular {
+                HStack {
+                    Button {
+                        let side = min(viewportSize.width, viewportSize.height)
+                        resetFit(for: cropFrameSize(in: side))
+                    } label: {
+                        Label("Reset", systemImage: "arrow.counterclockwise")
+                            .font(Theme.syne(14, weight: .semibold))
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.white)
+
+                    Spacer()
+
+                    Text("Drag to move · pinch to zoom")
+                        .font(Theme.syne(12, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.55))
+                }
+            } else {
+                fullControls
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 14)
+        .padding(.bottom, 20)
+        .background(Color(white: 0.08))
+    }
+
+    @ViewBuilder
+    private var fullControls: some View {
             Text(dimensionLabel)
                 .font(Theme.syne(12, weight: .medium))
                 .foregroundStyle(.white.opacity(0.7))
@@ -191,11 +234,6 @@ struct ListingPhotoCropView: View {
                     .font(Theme.syne(12, weight: .medium))
                     .foregroundStyle(.white.opacity(0.45))
             }
-        }
-        .padding(.horizontal, 16)
-        .padding(.top, 14)
-        .padding(.bottom, 20)
-        .background(Color(white: 0.08))
     }
 
     private var dimensionLabel: String {
@@ -318,6 +356,7 @@ struct ListingPhotoCropView: View {
 
 private struct CropHoleMask: Shape {
     let cropSize: CGSize
+    var circular = false
 
     func path(in rect: CGRect) -> Path {
         var path = Path()
@@ -328,7 +367,11 @@ private struct CropHoleMask: Shape {
             width: cropSize.width,
             height: cropSize.height
         )
-        path.addRect(crop)
+        if circular {
+            path.addEllipse(in: crop)
+        } else {
+            path.addRect(crop)
+        }
         return path
     }
 }

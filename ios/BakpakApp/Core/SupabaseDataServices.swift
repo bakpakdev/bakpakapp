@@ -1155,6 +1155,27 @@ enum SupabaseProfileService {
         var country: String?
     }
 
+    /// Sets `avatar_url` to null (the update patch skips nil fields, so it can't clear it).
+    static func removeAvatar(client: SupabaseClient) async throws -> User {
+        struct ClearAvatar: Encodable {
+            enum CodingKeys: String, CodingKey { case avatar_url }
+            func encode(to encoder: Encoder) throws {
+                var c = encoder.container(keyedBy: CodingKeys.self)
+                try c.encodeNil(forKey: .avatar_url)
+            }
+        }
+        let uid = try await client.auth.session.user.id.uuidString.lowercased()
+        let rows: [SupabaseProfileRow] = try await client
+            .from("profiles")
+            .update(ClearAvatar())
+            .eq("id", value: uid)
+            .select("id, username, email, avatar_url, first_name, last_name, bio, shop_name, date_of_birth, country, is_verified")
+            .execute()
+            .value
+        guard let r = rows.first else { throw SupabaseDataError.notFound }
+        return r.asUser
+    }
+
     static func updateProfile(client: SupabaseClient, patch: ProfileUpdate) async throws -> User {
         let uid = try await client.auth.session.user.id.uuidString.lowercased()
         let rows: [SupabaseProfileRow] = try await client
