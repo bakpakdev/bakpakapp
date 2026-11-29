@@ -16,6 +16,8 @@ struct ClothingIdentifyResult: Equatable {
     var sourceUrls: [URL]
     var department: String?
     var warningCode: String?
+    /// Catalog group the scanner picked (tops, bottoms, footwear, ...). Nil from older API builds.
+    var category: String? = nil
 
     enum Confidence: String, Codable, Equatable {
         case low, medium, high
@@ -46,8 +48,12 @@ struct ListingAIPrefill {
     var color: String
     var garmentType: String
     var department: String?
+    /// Catalog group from the scan (e.g. "footwear"), so the sell screen opens the right size chart.
+    var category: String? = nil
     var conditionID: String
     var sizeID: String
+    /// The size exactly as the scan read it (e.g. "9.5", "32"), matched again once the category is known.
+    var rawSize: String = ""
     var price: String
     var priceMin: Double?
     var priceMax: Double?
@@ -102,6 +108,7 @@ enum ClothingIdentifyService {
         let sourceUrls: [String]?
         let department: String?
         let warningCode: String?
+        let category: String?
     }
 
     private struct ErrorDTO: Decodable {
@@ -172,7 +179,8 @@ enum ClothingIdentifyService {
             matchedProductName: dto.matchedProductName?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty,
             sourceUrls: urls,
             department: dto.department?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty,
-            warningCode: dto.warningCode
+            warningCode: dto.warningCode,
+            category: dto.category?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().nilIfEmpty
         )
     }
 
@@ -291,6 +299,211 @@ enum SellListingLookups {
         guard !low.isEmpty, !high.isEmpty else { return nil }
         if low == high { return "$\(low)" }
         return "$\(low)–$\(high)"
+    }
+}
+
+// MARK: - Size charts (the size list follows the item's category)
+
+struct ListingSizeOption: Identifiable, Hashable {
+    let id: String
+    let name: String
+    let desc: String
+}
+
+enum ListingSizeChart: Equatable {
+    /// XXS–XXXL for tops, coats, sleepwear, swimwear and the like.
+    case clothing
+    /// Letter sizes first, then waist sizes (shorts, skirts, leggings, joggers).
+    case bottoms
+    /// Waist sizes first, then letters (jeans, trousers, chinos, cargo pants).
+    case waist
+    /// Letters, then US dress numbers.
+    case dresses
+    case shoesMen
+    case shoesWomen
+    /// Bags, jewelry, watches, sunglasses, scarves.
+    case oneSize
+    /// Hats, belts, socks: one size or S–XL.
+    case fitted
+
+    /// Short note shown above the options.
+    var caption: String {
+        switch self {
+        case .clothing: return "Clothing sizes"
+        case .bottoms, .waist: return "Letter or waist size (inches)"
+        case .dresses: return "Letter or US dress size"
+        case .shoesMen: return "US men's shoe sizes"
+        case .shoesWomen: return "US women's shoe sizes"
+        case .oneSize: return "Most accessories are one size"
+        case .fitted: return "One size or a fitted size"
+        }
+    }
+
+    /// Number-heavy charts read best as a grid of chips.
+    var usesGrid: Bool {
+        switch self {
+        case .bottoms, .waist, .dresses, .shoesMen, .shoesWomen: return true
+        case .clothing, .oneSize, .fitted: return false
+        }
+    }
+}
+
+extension SellListingLookups {
+    private static let letterSizes: [ListingSizeOption] = [
+        .init(id: "xxs", name: "XXS", desc: "Extra extra small"),
+        .init(id: "xs", name: "XS", desc: "Extra small"),
+        .init(id: "s", name: "S", desc: "Small"),
+        .init(id: "m", name: "M", desc: "Medium"),
+        .init(id: "l", name: "L", desc: "Large"),
+        .init(id: "xl", name: "XL", desc: "Extra large"),
+        .init(id: "xxl", name: "XXL", desc: "2X large"),
+        .init(id: "xxxl", name: "XXXL", desc: "3X large"),
+    ]
+
+    private static let oneSizeOption = ListingSizeOption(id: "one-size", name: "One Size", desc: "Fits most / adjustable")
+
+    private static func otherOption(_ desc: String) -> ListingSizeOption {
+        ListingSizeOption(id: "other", name: "Other", desc: desc)
+    }
+
+    private static func numberLabel(_ value: Double) -> String {
+        value.rounded() == value ? String(Int(value)) : String(format: "%.1f", value)
+    }
+
+    private static func shoeSizes(from low: Double, to high: Double, halvesUpTo halfLimit: Double, prefix: String, desc: String) -> [ListingSizeOption] {
+        var out: [ListingSizeOption] = []
+        var v = low
+        while v <= high {
+            let label = numberLabel(v)
+            out.append(.init(id: "\(prefix)-\(label)", name: label, desc: desc))
+            v += v < halfLimit ? 0.5 : 1
+        }
+        return out
+    }
+
+    private static let waistSizes: [ListingSizeOption] =
+        (24...36).map { ListingSizeOption(id: "w\($0)", name: "\($0)", desc: "Waist \($0) in") }
+        + [38, 40, 42].map { ListingSizeOption(id: "w\($0)", name: "\($0)", desc: "Waist \($0) in") }
+
+    private static let dressNumbers: [ListingSizeOption] =
+        ["00", "0", "2", "4", "6", "8", "10", "12", "14", "16"].map {
+            ListingSizeOption(id: "d\($0)", name: $0, desc: "US dress size \($0)")
+        }
+
+    /// The options to offer for a size chart, always ending in Other.
+    static func sizeOptions(for chart: ListingSizeChart) -> [ListingSizeOption] {
+        switch chart {
+        case .clothing:
+            return letterSizes + [oneSizeOption, otherOption("Numeric or custom size — note in description")]
+        case .bottoms:
+            return Array(letterSizes.prefix(7)) + waistSizes + [otherOption("Custom size — note in description")]
+        case .waist:
+            return waistSizes + Array(letterSizes.prefix(7)) + [otherOption("Custom size — note in description")]
+        case .dresses:
+            return Array(letterSizes.prefix(7)) + dressNumbers + [otherOption("Custom size — note in description")]
+        case .shoesMen:
+            return shoeSizes(from: 4, to: 15, halvesUpTo: 13, prefix: "m", desc: "US men's")
+                + [otherOption("EU, UK or kids' size — note in description")]
+        case .shoesWomen:
+            return shoeSizes(from: 4, to: 13, halvesUpTo: 12, prefix: "w", desc: "US women's")
+                + [otherOption("EU, UK or kids' size — note in description")]
+        case .oneSize:
+            return [oneSizeOption, otherOption("Has a size — note in description")]
+        case .fitted:
+            return [oneSizeOption] + Array(letterSizes[1...5]) + [otherOption("Custom size — note in description")]
+        }
+    }
+
+    /// Which size chart a catalog pick uses.
+    static func sizeChart(groupID: String, pieceID: String, genderID: String) -> ListingSizeChart {
+        switch groupID {
+        case "footwear":
+            return genderID == "womens" ? .shoesWomen : .shoesMen
+        case "bottoms":
+            return ["jeans", "trousers", "chinos", "cargo-pants"].contains(pieceID) ? .waist : .bottoms
+        case "suits":
+            return pieceID == "suit-trousers" ? .waist : .clothing
+        case "dresses":
+            return .dresses
+        case "accessories":
+            return ["hats", "belts"].contains(pieceID) ? .fitted : .oneSize
+        case "underwear":
+            return pieceID == "socks" ? .fitted : .clothing
+        default:
+            return .clothing
+        }
+    }
+
+    /// Best-guess catalog group from the scanner's category, or from the garment words when the API didn't send one.
+    static func groupHint(type: String, category: String?) -> String? {
+        let known = ["tops", "bottoms", "dresses", "outerwear", "jumpsuits", "suits", "footwear",
+                     "accessories", "sleepwear", "underwear", "swimwear", "costume"]
+        if let category = category?.lowercased(), known.contains(category) { return category }
+        let t = type.lowercased()
+        func has(_ words: [String]) -> Bool { words.contains { t.contains($0) } }
+        if has(["swim", "bikini", "trunks"]) { return "swimwear" }
+        if has(["jean", "pant", "trouser", "shorts", "skirt", "legging", "jogger", "chino", "bootcut"]) {
+            return "bottoms"
+        }
+        if has(["shoe", "sneaker", "trainer", "boot", "heel", "sandal", "slide", "loafer", "cleat",
+                "slipper", "clog", "mule", "flats", "pumps", "espadrille"]) {
+            return "footwear"
+        }
+        if t.contains("dress") && !t.contains("dress shirt") { return "dresses" }
+        if has(["jacket", "coat", "parka", "blazer", "windbreaker", "puffer", "anorak"]) { return "outerwear" }
+        if has(["bag", "backpack", "purse", "tote", "hat", "cap", "beanie", "belt", "necklace", "bracelet",
+                "earring", "ring", "jewel", "watch", "sunglass", "scarf", "wallet"]) {
+            return "accessories"
+        }
+        if has(["jumpsuit", "romper", "overall", "playsuit"]) { return "jumpsuits" }
+        if has(["shirt", "tee", "hoodie", "sweater", "sweatshirt", "polo", "tank", "blouse", "cardigan", "jersey", "top"]) {
+            return "tops"
+        }
+        return nil
+    }
+
+    /// Size chart for a scan result before a catalog piece is chosen.
+    static func sizeChart(forType type: String, category: String?, department: String?) -> ListingSizeChart {
+        let group = groupHint(type: type, category: category) ?? ""
+        let t = type.lowercased()
+        let piece: String = {
+            if group == "bottoms", ["jean", "trouser", "chino", "cargo"].contains(where: { t.contains($0) }) { return "jeans" }
+            if group == "accessories", ["hat", "cap", "beanie", "belt"].contains(where: { t.contains($0) }) { return "hats" }
+            return ""
+        }()
+        return sizeChart(groupID: group, pieceID: piece, genderID: (department ?? "").lowercased())
+    }
+
+    static func sizeName(id: String, chart: ListingSizeChart) -> String? {
+        sizeOptions(for: chart).first { $0.id == id }?.name
+    }
+
+    /// Matches a size read off a tag ("9.5", "W32", "M", "one size") to an option in the chart, or "" if none fits.
+    static func sizeID(from raw: String?, chart: ListingSizeChart) -> String {
+        let options = sizeOptions(for: chart)
+        var v = (raw ?? "").lowercased()
+            .replacingOccurrences(of: "½", with: ".5")
+            .replacingOccurrences(of: " 1/2", with: ".5")
+            .replacingOccurrences(of: " ", with: "")
+        if v.isEmpty { return "" }
+
+        // Letter sizes and "one size" read the same on every chart.
+        let letter = sizeID(from: v)
+        if !letter.isEmpty, options.contains(where: { $0.id == letter }) { return letter }
+
+        // Drop US/men's/women's/waist prefixes, keep the number ("w32x30" -> "32", "us9.5" -> "9.5").
+        for prefix in ["us", "men's", "mens", "women's", "womens", "m", "w", "size"] where v.hasPrefix(prefix) {
+            v.removeFirst(prefix.count)
+        }
+        if v.hasPrefix("eu") || v.hasPrefix("uk") { return "" }
+        let number = String(v.prefix { $0.isNumber || $0 == "." })
+        guard !number.isEmpty else { return "" }
+        if let value = Double(number) {
+            let label = numberLabel(value)
+            if let hit = options.first(where: { $0.name == label && $0.id != "other" }) { return hit.id }
+        }
+        if let hit = options.first(where: { $0.name == number }) { return hit.id }
+        return ""
     }
 }
 

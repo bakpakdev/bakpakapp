@@ -510,7 +510,7 @@ struct IdentifyClothingView: View {
             divider
             summaryRow(field: .brand, label: "Brand", value: draftBrand)
             divider
-            summaryRow(field: .size, label: "Size", value: SellListingLookups.sizeName(id: draftSizeID) ?? "")
+            summaryRow(field: .size, label: "Size", value: SellListingLookups.sizeName(id: draftSizeID, chart: draftSizeChart) ?? "")
             divider
             summaryRow(field: .price, label: "Price", value: draftPriceSummary)
             divider
@@ -518,6 +518,17 @@ struct IdentifyClothingView: View {
         }
         .background(cardBackground())
         .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+    }
+
+    /// The scanner's category only counts while the type is still the one it read.
+    private var draftCategory: String? {
+        guard let result, (result.garmentType ?? "") == draftType else { return nil }
+        return result.category
+    }
+
+    /// Size list for the item as currently described (shoe sizes for shoes, waist sizes for jeans, ...).
+    private var draftSizeChart: ListingSizeChart {
+        SellListingLookups.sizeChart(forType: draftType, category: draftCategory, department: draftDepartment)
     }
 
     private var draftPriceSummary: String {
@@ -615,7 +626,7 @@ struct IdentifyClothingView: View {
                 case .size:
                     Picker("Size", selection: $draftSizeID) {
                         Text("Select").tag("")
-                        ForEach(SellListingLookups.sizes, id: \.id) { item in
+                        ForEach(SellListingLookups.sizeOptions(for: draftSizeChart)) { item in
                             Text(item.name).tag(item.id)
                         }
                     }
@@ -765,7 +776,14 @@ struct IdentifyClothingView: View {
         draftDepartment = identified.department ?? "unisex"
         // Condition is the seller's call (wear doesn't show in photos), so the scan never fills it.
         draftConditionID = ""
-        draftSizeID = SellListingLookups.sizeID(from: identified.size)
+        draftSizeID = SellListingLookups.sizeID(
+            from: identified.size,
+            chart: SellListingLookups.sizeChart(
+                forType: identified.garmentType ?? "",
+                category: identified.category,
+                department: identified.department
+            )
+        )
         draftPrice = MoneyAmount.formatted(identified.suggestedPrice ?? 0)
         draftPriceMin = identified.suggestedPriceMin
         draftPriceMax = identified.suggestedPriceMax
@@ -784,8 +802,10 @@ struct IdentifyClothingView: View {
                 color: draftColor,
                 garmentType: draftType,
                 department: draftDepartment.nilIfEmpty,
+                category: draftCategory,
                 conditionID: draftConditionID,
                 sizeID: draftSizeID,
+                rawSize: SellListingLookups.sizeName(id: draftSizeID, chart: draftSizeChart) ?? (result?.size ?? ""),
                 price: draftPrice,
                 priceMin: draftPriceMin,
                 priceMax: draftPriceMax,

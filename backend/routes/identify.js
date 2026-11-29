@@ -19,6 +19,11 @@ const REQUEST_TIMEOUT_MS = 90_000;
 // Strict structured output: every key is required and there is no top-level union, so the
 // success shape and the error shape share one object. errorCode is null on success.
 const nullable = (type) => ({ type: [type, 'null'] });
+// Matches the sell screen's catalog groups on iOS, so the app can pick the right size chart.
+const CATEGORIES = [
+  'tops', 'bottoms', 'dresses', 'outerwear', 'jumpsuits', 'suits', 'footwear',
+  'accessories', 'sleepwear', 'underwear', 'swimwear', 'costume',
+];
 const RESULT_SCHEMA = {
   type: 'object',
   additionalProperties: false,
@@ -27,6 +32,7 @@ const RESULT_SCHEMA = {
     brand: nullable('string'),
     color: nullable('string'),
     garmentType: nullable('string'),
+    category: { type: ['string', 'null'], enum: [...CATEGORIES, null] },
     title: nullable('string'),
     size: nullable('string'),
     condition: { type: ['string', 'null'], enum: ['new', 'like-new', 'good', 'fair', null] },
@@ -53,6 +59,7 @@ Success schema:
   "brand": string or null,
   "color": string or null,
   "garmentType": string or null,
+  "category": "tops" | "bottoms" | "dresses" | "outerwear" | "jumpsuits" | "suits" | "footwear" | "accessories" | "sleepwear" | "underwear" | "swimwear" | "costume" | null,
   "title": string or null,
   "size": string or null,
   "condition": "new" | "like-new" | "good" | "fair" | null,
@@ -69,10 +76,11 @@ Success schema:
 Rules:
 - You may receive multiple photos of the SAME item. Use every photo (tags, labels, wear, logos, silhouette).
 - garmentType: short marketplace name (hoodie, jeans, t-shirt, sneakers, etc.).
+- category: the group the item belongs to. Any shoe (sneakers, boots, heels, sandals, slides, loafers, cleats) is "footwear". Pants, jeans, shorts, skirts and leggings are "bottoms". Jackets and coats are "outerwear". Bags, hats, belts, jewelry, watches and sunglasses are "accessories". Null only if none fit.
 - title: a short listing title (e.g. "Navy Nike hoodie"), or null if you cannot form one.
 - color: dominant color; prefer official product color names when web search confirms them. Null if unclear.
 - brand: null if no brand is visible or inferable. Then set warningCode to "NO_BRAND".
-- size: from a tag/label if visible (S, M, 32, 10, One Size). Null if not readable — do not guess.
+- size: from a tag/label if visible (S, M, 32, 10, One Size). For footwear give the US size number only (e.g. 9.5); if the tag shows only EU or UK sizing, return it with its prefix (e.g. EU 42). Null if not readable — do not guess.
 - condition: from visible wear. new = tags on; like-new = barely worn; good = light wear; fair = obvious wear. Null if you cannot tell.
 - suggestedPriceMin / suggestedPriceMax: realistic campus thrift/resale range from web search (USD). Both required together when you have market data; otherwise null. Min must be less than or equal to max.
 - suggestedPrice: optional midpoint within that range; null if unknown.
@@ -263,6 +271,9 @@ function normalizePayload(parsed, fallbackUrls) {
     brand,
     color: cleanText(parsed.color),
     garmentType: cleanText(parsed.garmentType),
+    category: CATEGORIES.includes(String(parsed.category || '').toLowerCase())
+      ? String(parsed.category).toLowerCase()
+      : null,
     title: cleanText(parsed.title) || cleanText(parsed.matchedProductName),
     size: cleanText(parsed.size),
     condition: normalizeCondition(parsed.condition),

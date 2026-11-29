@@ -86,7 +86,7 @@ private let sellMenGroups: [SellCatalogGroup] = [
         SellCategory(id: "full-suits", name: "Full suits"),
         SellCategory(id: "waistcoats", name: "Waistcoats"),
     ]),
-    SellCatalogGroup(id: "footwear", name: "Footwear", pieces: [
+    SellCatalogGroup(id: "footwear", name: "Shoes", pieces: [
         SellCategory(id: "sneakers", name: "Sneakers"),
         SellCategory(id: "boots", name: "Boots"),
         SellCategory(id: "sandals", name: "Sandals"),
@@ -179,7 +179,7 @@ private let sellWomenGroups: [SellCatalogGroup] = [
         SellCategory(id: "full-suits", name: "Full suits"),
         SellCategory(id: "waistcoats", name: "Waistcoats"),
     ]),
-    SellCatalogGroup(id: "footwear", name: "Footwear", pieces: [
+    SellCatalogGroup(id: "footwear", name: "Shoes", pieces: [
         SellCategory(id: "sneakers", name: "Sneakers"),
         SellCategory(id: "boots", name: "Boots"),
         SellCategory(id: "heels", name: "Heels"),
@@ -244,25 +244,6 @@ private let sellConditions: [SellCondition] = [
     SellCondition(id: "like-new", name: "Like New", desc: "Gently used, excellent condition"),
     SellCondition(id: "good", name: "Good", desc: "Used with minor wear"),
     SellCondition(id: "fair", name: "Fair", desc: "Used with noticeable wear"),
-]
-
-private struct SellSizeOption: Identifiable {
-    let id: String
-    let name: String
-    let desc: String
-}
-
-private let sellSizes: [SellSizeOption] = [
-    SellSizeOption(id: "xxs", name: "XXS", desc: "Extra extra small"),
-    SellSizeOption(id: "xs", name: "XS", desc: "Extra small"),
-    SellSizeOption(id: "s", name: "S", desc: "Small"),
-    SellSizeOption(id: "m", name: "M", desc: "Medium"),
-    SellSizeOption(id: "l", name: "L", desc: "Large"),
-    SellSizeOption(id: "xl", name: "XL", desc: "Extra large"),
-    SellSizeOption(id: "xxl", name: "XXL", desc: "2X large"),
-    SellSizeOption(id: "xxxl", name: "XXXL", desc: "3X large"),
-    SellSizeOption(id: "one-size", name: "One Size", desc: "Fits most / adjustable"),
-    SellSizeOption(id: "other", name: "Other", desc: "Numeric or custom size — note in description"),
 ]
 
 private let sellPopularBrands: [String] = [
@@ -458,8 +439,107 @@ struct CreateListingView: View {
         sellConditions.first { $0.id == selectedConditionID }
     }
 
-    private var selectedSize: SellSizeOption? {
-        sellSizes.first { $0.id == selectedSizeID }
+    /// Sizes follow the category: shoe sizes for shoes, waist sizes for jeans, one size for bags, and so on.
+    private var sizeChart: ListingSizeChart {
+        SellListingLookups.sizeChart(groupID: selectedGroupID, pieceID: selectedCategoryID, genderID: selectedGenderID)
+    }
+
+    private var sizeOptions: [ListingSizeOption] {
+        SellListingLookups.sizeOptions(for: sizeChart)
+    }
+
+    private var selectedSize: ListingSizeOption? {
+        sizeOptions.first { $0.id == selectedSizeID }
+    }
+
+    private var selectedSizeLabel: String? {
+        guard let size = selectedSize else { return nil }
+        switch sizeChart {
+        case .shoesMen, .shoesWomen:
+            return size.id == "other" ? size.name : "\(size.name) (\(size.desc))"
+        default:
+            return size.name
+        }
+    }
+
+    private func pickSize(_ id: String) {
+        selectedSizeID = id
+        withAnimation { showSizePicker = false }
+    }
+
+    /// Size choices for the current category: a list for letter sizes, a grid for numbers.
+    private var sizeOptionsPanel: some View {
+        let options = sizeOptions
+        let numbered = options.filter { $0.id != "other" }
+        let other = options.first { $0.id == "other" }
+        return VStack(alignment: .leading, spacing: 0) {
+            Text(selectedGroupID.isEmpty ? "Pick a category first for its sizes" : sizeChart.caption)
+                .font(Theme.syne(12, weight: .semibold))
+                .foregroundStyle(campusTheme.textMuted)
+                .padding(.horizontal, 14)
+                .padding(.top, 12)
+                .padding(.bottom, 8)
+
+            if sizeChart.usesGrid {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), spacing: 8) {
+                    ForEach(numbered) { size in
+                        Button { pickSize(size.id) } label: {
+                            Text(size.name)
+                                .font(Theme.syne(14, weight: .semibold))
+                                .foregroundStyle(selectedSizeID == size.id ? Color.white : campusTheme.textPrimary)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 10)
+                                .background(selectedSizeID == size.id ? campusTheme.primary : campusTheme.elevatedSurface)
+                                .clipShape(RoundedRectangle(cornerRadius: 10))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.bottom, other == nil ? 12 : 4)
+                if let other {
+                    Divider().padding(.horizontal, 14).padding(.top, 8)
+                    sizeRow(other, showsDivider: false)
+                }
+            } else {
+                ForEach(options) { size in
+                    sizeRow(size, showsDivider: size.id != options.last?.id)
+                }
+            }
+        }
+        .background(campusTheme.surface)
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(campusTheme.border, lineWidth: 1))
+        .shadow(color: .black.opacity(0.06), radius: 8, y: 4)
+    }
+
+    @ViewBuilder
+    private func sizeRow(_ size: ListingSizeOption, showsDivider: Bool) -> some View {
+        Button { pickSize(size.id) } label: {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(size.name)
+                        .font(Theme.syne(15, weight: .medium))
+                        .foregroundStyle(campusTheme.textPrimary)
+                    Text(size.desc)
+                        .font(Theme.syne(12))
+                        .foregroundStyle(campusTheme.textMuted)
+                }
+                Spacer()
+                if selectedSizeID == size.id {
+                    Circle()
+                        .fill(campusTheme.primary)
+                        .frame(width: 8, height: 8)
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .background(selectedSizeID == size.id ? campusTheme.elevatedSurface : campusTheme.surface)
+        }
+        .buttonStyle(.plain)
+        if showsDivider {
+            Divider().padding(.horizontal, 14)
+        }
     }
 
     private var isFormValid: Bool {
@@ -863,7 +943,7 @@ struct CreateListingView: View {
                             }
                         } label: {
                             HStack {
-                                Text(selectedSize?.name ?? "Select size")
+                                Text(selectedSizeLabel ?? "Select size")
                                     .foregroundStyle(selectedSize != nil ? campusTheme.textPrimary : campusTheme.textMuted)
                                 Spacer()
                                 Image(systemName: "chevron.down")
@@ -880,43 +960,8 @@ struct CreateListingView: View {
                         .buttonStyle(.plain)
 
                         if showSizePicker {
-                            VStack(spacing: 0) {
-                                ForEach(sellSizes) { size in
-                                    Button {
-                                        selectedSizeID = size.id
-                                        withAnimation { showSizePicker = false }
-                                    } label: {
-                                        HStack {
-                                            VStack(alignment: .leading, spacing: 2) {
-                                                Text(size.name)
-                                                    .font(Theme.syne(15, weight: .medium))
-                                                    .foregroundStyle(campusTheme.textPrimary)
-                                                Text(size.desc)
-                                                    .font(Theme.syne(12))
-                                                    .foregroundStyle(campusTheme.textMuted)
-                                            }
-                                            Spacer()
-                                            if selectedSizeID == size.id {
-                                                Circle()
-                                                    .fill(campusTheme.primary)
-                                                    .frame(width: 8, height: 8)
-                                            }
-                                        }
-                                        .padding(.horizontal, 14)
-                                        .padding(.vertical, 12)
-                                        .background(selectedSizeID == size.id ? campusTheme.elevatedSurface : campusTheme.surface)
-                                    }
-                                    .buttonStyle(.plain)
-                                    if size.id != sellSizes.last?.id {
-                                        Divider().padding(.horizontal, 14)
-                                    }
-                                }
-                            }
-                            .background(campusTheme.surface)
-                            .clipShape(RoundedRectangle(cornerRadius: 12))
-                            .overlay(RoundedRectangle(cornerRadius: 12).stroke(campusTheme.border, lineWidth: 1))
-                            .shadow(color: .black.opacity(0.06), radius: 8, y: 4)
-                            .transition(.opacity.combined(with: .move(edge: .top)))
+                            sizeOptionsPanel
+                                .transition(.opacity.combined(with: .move(edge: .top)))
                         }
                     }
                     .padding(.bottom, 22)
@@ -1069,6 +1114,12 @@ struct CreateListingView: View {
         }
         .background(campusTheme.wash)
         .onAppear { applyPrefillIfNeeded() }
+        .onChange(of: sizeChart) { newChart in
+            // A T-shirt size can't carry over to shoes: re-read the scanned size or clear it.
+            guard !selectedSizeID.isEmpty,
+                  !SellListingLookups.sizeOptions(for: newChart).contains(where: { $0.id == selectedSizeID }) else { return }
+            selectedSizeID = SellListingLookups.sizeID(from: prefill?.rawSize, chart: newChart)
+        }
         .sheet(isPresented: $showCategorySheet) {
             CategoryPickerSheet(
                 selectedGenderID: $selectedGenderID,
@@ -1468,11 +1519,14 @@ struct CreateListingView: View {
         if price == "0.00" || price.isEmpty, let min = prefill.priceMin, let max = prefill.priceMax {
             price = MoneyAmount.formatted((min + max) / 2)
         }
-        if !prefill.garmentType.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-           let match = matchSellCatalog(type: prefill.garmentType, department: prefill.department) {
+        if let match = matchSellCatalog(type: prefill.garmentType, department: prefill.department, category: prefill.category) {
             selectedGenderID = match.genderID
             selectedGroupID = match.groupID
             selectedCategoryID = match.pieceID
+        }
+        // Read the scanned size against this category's chart (a "9.5" only fits shoe sizes).
+        if !sizeOptions.contains(where: { $0.id == selectedSizeID }) {
+            selectedSizeID = SellListingLookups.sizeID(from: prefill.rawSize, chart: sizeChart)
         }
         let color = prefill.color.trimmingCharacters(in: .whitespacesAndNewlines)
         if !color.isEmpty {
@@ -1559,7 +1613,9 @@ struct CreateListingView: View {
         )
     }
 
-    private func matchSellCatalog(type: String, department: String?) -> (genderID: String, groupID: String, pieceID: String)? {
+    /// Maps the scan's garment type (and category, when the API sends one) onto the sell catalog.
+    /// Returns nil when nothing fits, so the seller picks the category instead of getting a wrong default.
+    private func matchSellCatalog(type: String, department: String?, category: String?) -> (genderID: String, groupID: String, pieceID: String)? {
         let departmentValue = (department ?? "").lowercased()
         let genderID: String = {
             if departmentValue.contains("women") { return "womens" }
@@ -1577,24 +1633,37 @@ struct CreateListingView: View {
             "jean": "jeans",
             "sneaker": "sneakers",
             "shoe": "sneakers",
+            "shoes": "sneakers",
+            "trainers": "sneakers",
+            "running shoes": "sneakers",
+            "athletic shoes": "sneakers",
+            "basketball shoes": "sneakers",
+            "dress shoes": "formal-shoes",
             "jacket": "denim-jackets",
             "coat": "overcoats",
             "short": "shorts",
             "dress": "dresses",
             "skirt": "skirts",
             "hat": "hats",
+            "cap": "hats",
             "bag": "bags",
+            "backpack": "bags",
             "pant": "trousers",
             "pants": "trousers",
         ]
 
         var needle = type.lowercased()
+            .trimmingCharacters(in: .whitespacesAndNewlines)
             .replacingOccurrences(of: "_", with: " ")
             .replacingOccurrences(of: "-", with: " ")
         needle = aliases[needle] ?? needle
+        let hintGroup = SellListingLookups.groupHint(type: type, category: category)
+        guard !needle.isEmpty || hintGroup != nil else { return nil }
 
         func search(gender: String) -> (String, String, String)? {
             let groups = sellGroups(for: gender == "unisex" ? "mens" : gender)
+                .filter { hintGroup == nil || $0.id == hintGroup }
+            guard !needle.isEmpty else { return nil }
             for group in groups {
                 for piece in group.pieces {
                     let name = piece.name.lowercased()
@@ -1617,7 +1686,17 @@ struct CreateListingView: View {
         if let hit = search(gender: genderID) { return hit }
         if genderID != "womens", let hit = search(gender: "womens") { return hit }
         if genderID != "mens", let hit = search(gender: "mens") { return hit }
-        return (genderID, "tops", "t-shirts")
+
+        // The group is known but not the exact piece: file it there, e.g. any unmatched shoe goes under Shoes.
+        if let hintGroup {
+            let gender = hintGroup == "dresses" ? "womens" : genderID
+            if sellGroup(genderID: gender, groupID: hintGroup) != nil {
+                let fallbackPiece = hintGroup == "footwear" && (needle.contains("shoe") || needle.contains("trainer"))
+                    ? "sneakers" : "other"
+                return (gender, hintGroup, fallbackPiece)
+            }
+        }
+        return nil
     }
 
     /// Maps mid-level catalog groups to `products.category` text.
