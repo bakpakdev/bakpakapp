@@ -286,7 +286,6 @@ struct EditProfileView: View {
     @State private var pickedPhoto: UIImage?
     @State private var isUploadingPhoto = false
     @State private var cropSource: AvatarCropSource?
-    @State private var showRemovePhotoConfirm = false
     @State private var photoRemoved = false
 
     private let bioLimit = 150
@@ -480,19 +479,15 @@ struct EditProfileView: View {
                 onCancel: { cropSource = nil },
                 onComplete: { cropped in
                     cropSource = nil
-                    Task { await uploadPhoto(cropped) }
+                    // Staged only: uploads when the person taps save.
+                    withAnimation(Motion.snappy) {
+                        pickedPhoto = cropped
+                        photoRemoved = false
+                    }
                 },
                 circular: true
             )
             .environment(\.campusTheme, campusTheme)
-        }
-        .confirmationDialog("Remove your profile photo?", isPresented: $showRemovePhotoConfirm, titleVisibility: .visible) {
-            Button("Remove photo", role: .destructive) {
-                Task { await removePhoto() }
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("Your profile will show your initial instead.")
         }
         .alert("Could not save", isPresented: $showSaveError) {
             Button("OK", role: .cancel) {}
@@ -604,7 +599,7 @@ struct EditProfileView: View {
 
             HStack(spacing: 8) {
                 PhotosPicker(selection: $photoItem, matching: .images, photoLibrary: .shared()) {
-                    Text(isUploadingPhoto ? "saving…" : (hasPhoto ? "change photo" : "add photo"))
+                    Text(hasPhoto ? "change photo" : "add photo")
                         .font(Theme.syne(13, weight: .semibold))
                         .foregroundStyle(campusTheme.textPrimary)
                         .padding(.horizontal, 16)
@@ -615,7 +610,11 @@ struct EditProfileView: View {
 
                 if hasPhoto && !isUploadingPhoto {
                     Button {
-                        showRemovePhotoConfirm = true
+                        // Staged only: clears when the person taps save.
+                        withAnimation(Motion.snappy) {
+                            pickedPhoto = nil
+                            photoRemoved = true
+                        }
                     } label: {
                         Text("remove")
                             .font(Theme.syne(13, weight: .semibold))
@@ -712,60 +711,21 @@ struct EditProfileView: View {
         cropSource = AvatarCropSource(image: image)
     }
 
-    private func uploadPhoto(_ image: UIImage) async {
-        guard let jpeg = image.jpegData(compressionQuality: 0.82) else { return }
-        isUploadingPhoto = true
-        defer { isUploadingPhoto = false }
-        let previous = pickedPhoto
-        let wasRemoved = photoRemoved
-        pickedPhoto = image
-        photoRemoved = false
-        guard let client = await SupabaseManager.shared.clientWithValidSession() else {
-            pickedPhoto = previous
-            photoRemoved = wasRemoved
-            saveErrorMessage = "Sign in to change your photo."
-            showSaveError = true
-            return
-        }
-        do {
+    /// Applies a staged photo change (new photo or removal). Called only from save().
+    private func applyPhotoChange(client: SupabaseClient) async throws {
+        if let pickedPhoto {
+            guard let jpeg = pickedPhoto.jpegData(compressionQuality: 0.82) else { return }
             let uid = try await client.auth.session.user.id.uuidString.lowercased()
             let path = "\(uid)/avatar-\(UUID().uuidString.lowercased()).jpg"
             let opts = FileOptions(contentType: "image/jpeg", upsert: true)
             try await client.storage.from("product-images").upload(path, data: jpeg, options: opts)
             let url = try client.storage.from("product-images").getPublicURL(path: path)
-            let updated = try await SupabaseProfileService.updateProfile(
+            _ = try await SupabaseProfileService.updateProfile(
                 client: client,
                 patch: .init(avatar_url: url.absoluteString)
             )
-            authVM.user = updated
-            Motion.haptic(.medium)
-        } catch {
-            pickedPhoto = previous
-            photoRemoved = wasRemoved
-            saveErrorMessage = "Couldn’t upload that photo. Check your connection and try again."
-            showSaveError = true
-        }
-    }
-
-    private func removePhoto() async {
-        guard let client = await SupabaseManager.shared.clientWithValidSession() else {
-            saveErrorMessage = "Sign in to change your photo."
-            showSaveError = true
-            return
-        }
-        isUploadingPhoto = true
-        defer { isUploadingPhoto = false }
-        do {
-            let updated = try await SupabaseProfileService.removeAvatar(client: client)
-            authVM.user = updated
-            withAnimation(Motion.snappy) {
-                pickedPhoto = nil
-                photoRemoved = true
-            }
-            Motion.haptic(.medium)
-        } catch {
-            saveErrorMessage = "Couldn’t remove your photo. Check your connection and try again."
-            showSaveError = true
+        } else if photoRemoved, !(authVM.user?.avatar ?? "").isEmpty {
+            _ = try await SupabaseProfileService.removeAvatar(client: client)
         }
     }
 
@@ -786,6 +746,9 @@ struct EditProfileView: View {
                 return
             }
             do {
+                isUploadingPhoto = pickedPhoto != nil || photoRemoved
+                defer { isUploadingPhoto = false }
+                try await applyPhotoChange(client: client)
                 let updated = try await SupabaseProfileService.updateProfile(
                     client: client,
                     patch: .init(
