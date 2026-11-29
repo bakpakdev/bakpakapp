@@ -618,7 +618,7 @@ struct EditProfileView: View {
                     } label: {
                         Text("remove")
                             .font(Theme.syne(13, weight: .semibold))
-                            .foregroundStyle(campusTheme.textMuted)
+                            .foregroundStyle(campusTheme.textPrimary)
                             .padding(.horizontal, 16)
                             .frame(height: 34)
                             .usernameGlass(17)
