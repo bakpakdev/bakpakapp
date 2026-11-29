@@ -38,6 +38,7 @@ struct ProfileView: View {
     @State private var payoutStatus: PayoutAccountStatus?
     @State private var loadingBalance = false
     @State private var showShareCloset = false
+    @State private var pageWidth: CGFloat = UIScreen.main.bounds.width
 
     private let feedColumns = 3
 
@@ -78,56 +79,66 @@ struct ProfileView: View {
     private var onPillText: Color { campusTheme.isDark ? .black : .white }
 
     var body: some View {
-        GeometryReader { geo in
-            let horizontalPad: CGFloat = 20
-            let gridGap: CGFloat = 10
-            let usable = geo.size.width - (horizontalPad * 2) - (gridGap * CGFloat(feedColumns - 1))
-            let itemSize = usable / CGFloat(feedColumns)
+        let horizontalPad: CGFloat = 20
+        let gridGap: CGFloat = 10
+        let usable = pageWidth - (horizontalPad * 2) - (gridGap * CGFloat(feedColumns - 1))
+        let itemSize = max(usable / CGFloat(feedColumns), 1)
 
-            ZStack(alignment: .top) {
-                AuroraBackground()
+        // No GeometryReader around the page: it was the only tab root built that way, and
+        // wrapping the scroll view in one can leave the lower part of the page unresponsive.
+        // The width comes from a background reader instead, like the other tabs' layout.
+        ZStack(alignment: .top) {
+            AuroraBackground()
 
-                ScrollView(showsIndicators: false) {
-                    VStack(spacing: 0) {
-                        // Start the row below the status bar plus the aurora scrim's fade
-                        // (14pt) so the glass buttons aren't faded out at the top.
-                        topBar
-                            .padding(.top, Self.statusBarInset + 22)
-                            .padding(.horizontal, horizontalPad)
-                            .padding(.bottom, 6)
+            ScrollView(showsIndicators: false) {
+                VStack(spacing: 0) {
+                    // Start the row below the status bar plus the aurora scrim's fade
+                    // (14pt) so the glass buttons aren't faded out at the top.
+                    topBar
+                        .padding(.top, Self.statusBarInset + 22)
+                        .padding(.horizontal, horizontalPad)
+                        .padding(.bottom, 6)
 
-                        heroSection
-                            .padding(.horizontal, horizontalPad)
-                            .padding(.bottom, 20)
+                    heroSection
+                        .padding(.horizontal, horizontalPad)
+                        .padding(.bottom, 20)
 
-                        quickChips
-                            .padding(.horizontal, horizontalPad)
-                            .padding(.bottom, 18)
+                    quickChips
+                        .padding(.horizontal, horizontalPad)
+                        .padding(.bottom, 18)
 
-                        closetTabs
-                            .padding(.horizontal, horizontalPad)
-                            .padding(.bottom, 14)
+                    closetTabs
+                        .padding(.horizontal, horizontalPad)
+                        .padding(.bottom, 14)
 
-                        feed(itemSize: itemSize, horizontalPad: horizontalPad, gridGap: gridGap)
+                    feed(itemSize: itemSize, horizontalPad: horizontalPad, gridGap: gridGap)
 
-                        Spacer(minLength: 110)
-                    }
+                    Spacer(minLength: 110)
                 }
             }
-            .preferredColorScheme(campusTheme.isDark ? .dark : .light)
-            .toolbar(.hidden, for: .navigationBar)
-            .ignoresSafeArea(edges: .top)
-            .topEdgeScrim(aurora: true)
         }
+        .background(
+            GeometryReader { proxy in
+                Color.clear
+                    .onAppear { updatePageWidth(proxy.size.width) }
+                    .onChange(of: proxy.size.width) { updatePageWidth($0) }
+            }
+        )
+        .preferredColorScheme(campusTheme.isDark ? .dark : .light)
+        .toolbar(.hidden, for: .navigationBar)
+        .ignoresSafeArea(edges: .top)
+        .topEdgeScrim(aurora: true)
         .task {
-            await authVM.refreshMe()
+            // Listings and reviews first, so the closet shows up even while the rest loads.
+            if authVM.user == nil { await authVM.refreshMe() }
             await loadProducts()
-            await loadStats()
-            await loadRank()
             await loadReviews()
-            await loadBalance()
             applyProfileFocus(appState.profileFocusTab)
             openPendingProfileProductIfNeeded()
+            await authVM.refreshMe()
+            await loadStats()
+            await loadRank()
+            await loadBalance()
         }
         .onChange(of: appState.profileFocusTab) { focus in
             applyProfileFocus(focus)
@@ -161,6 +172,11 @@ struct ProfileView: View {
             )
             .environment(\.campusTheme, campusTheme)
         }
+    }
+
+    private func updatePageWidth(_ width: CGFloat) {
+        guard width > 0, abs(width - pageWidth) > 0.5 else { return }
+        pageWidth = width
     }
 
     // MARK: Top bar
@@ -240,6 +256,9 @@ struct ProfileView: View {
                 )
             )
             .shadow(color: Color.black.opacity(0.25), radius: 14, y: 8)
+            // A photo that isn't square overflows its circle, and the overflow still takes
+            // touches, so keep the (non-interactive) avatar out of hit testing.
+            .allowsHitTesting(false)
 
             Text(displayName)
                 .font(Theme.syne(26, weight: .bold))
@@ -515,6 +534,10 @@ struct ProfileView: View {
                         ShopProductCell(product: item, itemSize: itemSize) {
                             appState.path.append(.productDetail(item.id))
                         }
+                        // The photo is scaled to fill, so a tall or wide one spills past
+                        // the tile; limit taps to the tile so it can't cover the tabs.
+                        .frame(width: itemSize, height: itemSize * 1.33)
+                        .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                     }
                     if rows[rowIdx].count < feedColumns {
                         ForEach(0 ..< (feedColumns - rows[rowIdx].count), id: \.self) { _ in
@@ -638,6 +661,14 @@ struct ProfileView: View {
                 stats = s
             }
         } catch {
+            // Switching tabs or opening a listing cancels this load. That isn't "no listings":
+            // keep what's on screen, and the next appearance loads again.
+            if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled {
+                await MainActor.run {
+                    if !products.isEmpty { loadingListings = false }
+                }
+                return
+            }
             await MainActor.run {
                 products = []
                 loadingListings = false
