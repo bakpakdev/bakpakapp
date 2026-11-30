@@ -13,6 +13,30 @@ private let editConditions: [EditConditionOption] = [
     .init(id: "fair", name: "Fair", desc: "Used with noticeable wear"),
 ]
 
+/// Same sizes the Sell flow offers; the listing stores the name ("M", "One Size", ...).
+private let editSizes: [EditConditionOption] = [
+    .init(id: "XXS", name: "XXS", desc: "Extra extra small"),
+    .init(id: "XS", name: "XS", desc: "Extra small"),
+    .init(id: "S", name: "S", desc: "Small"),
+    .init(id: "M", name: "M", desc: "Medium"),
+    .init(id: "L", name: "L", desc: "Large"),
+    .init(id: "XL", name: "XL", desc: "Extra large"),
+    .init(id: "XXL", name: "XXL", desc: "2X large"),
+    .init(id: "XXXL", name: "XXXL", desc: "3X large"),
+    .init(id: "One Size", name: "One Size", desc: "Fits most / adjustable"),
+    .init(id: "Other", name: "Other", desc: "Numeric or custom size — note in description"),
+]
+
+/// The categories buyers filter by; the listing stores the slug (what Sell saves).
+private let editCategories: [EditConditionOption] = [
+    .init(id: "tops", name: "Tops", desc: "T-shirts, shirts, hoodies, sweaters"),
+    .init(id: "bottoms", name: "Bottoms", desc: "Jeans, trousers, shorts, skirts, suits"),
+    .init(id: "dresses", name: "Dresses", desc: "Mini, midi, maxi and more"),
+    .init(id: "outerwear", name: "Coats and jackets", desc: "Jackets, coats, blazers"),
+    .init(id: "shoes", name: "Shoes", desc: "Sneakers, boots, sandals"),
+    .init(id: "accessories", name: "Accessories", desc: "Bags, hats, jewelry and more"),
+]
+
 private let editPopularBrands: [String] = [
     "Nike", "Adidas", "New Balance", "Jordan", "Converse", "Vans",
     "Levi’s", "Carhartt", "Dickies", "Patagonia", "The North Face", "Columbia",
@@ -43,6 +67,8 @@ struct EditListingView: View {
 
     @State private var showBrandSheet = false
     @State private var showConditionPicker = false
+    @State private var showSizePicker = false
+    @State private var showCategoryPicker = false
 
     @State private var isLoading = true
     @State private var isSaving = false
@@ -133,13 +159,21 @@ struct EditListingView: View {
                             conditionBlock
 
                             fieldBlock(icon: "ruler", title: "Size") {
-                                TextField("e.g. M, 32, 10", text: $size)
-                                    .editListingFieldChrome()
+                                dropdown(
+                                    options: options(editSizes, keeping: size),
+                                    selectedID: $size,
+                                    placeholder: "Select size",
+                                    isOpen: $showSizePicker
+                                )
                             }
 
                             fieldBlock(icon: "square.grid.2x2", title: "Category") {
-                                TextField("Category", text: $category)
-                                    .editListingFieldChrome()
+                                dropdown(
+                                    options: options(editCategories, keeping: category),
+                                    selectedID: $category,
+                                    placeholder: "Select category",
+                                    isOpen: $showCategoryPicker
+                                )
                                 Text("Matches how buyers filter this item")
                                     .font(Theme.syne(11))
                                     .foregroundStyle(campusTheme.textMuted)
@@ -232,40 +266,68 @@ struct EditListingView: View {
             Text("Condition")
                 .font(Theme.syne(13, weight: .bold))
 
+            dropdown(
+                options: editConditions,
+                selectedID: $selectedConditionID,
+                placeholder: "Select condition",
+                isOpen: $showConditionPicker
+            )
+        }
+    }
+
+    /// Keeps an older listing's free-typed value (e.g. "32") selectable so opening Edit
+    /// doesn't silently drop it.
+    private func options(_ base: [EditConditionOption], keeping current: String) -> [EditConditionOption] {
+        let value = current.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !value.isEmpty, !base.contains(where: { $0.id.caseInsensitiveCompare(value) == .orderedSame }) else {
+            return base
+        }
+        return [.init(id: value, name: value, desc: "Current value")] + base
+    }
+
+    /// Tap-to-open list of fixed options (no typing), styled like the other fields.
+    private func dropdown(
+        options: [EditConditionOption],
+        selectedID: Binding<String>,
+        placeholder: String,
+        isOpen: Binding<Bool>
+    ) -> some View {
+        let selected = options.first { $0.id.caseInsensitiveCompare(selectedID.wrappedValue) == .orderedSame }
+        return VStack(alignment: .leading, spacing: 8) {
             Button {
-                withAnimation(.easeInOut(duration: 0.2)) { showConditionPicker.toggle() }
+                withAnimation(.easeInOut(duration: 0.2)) { isOpen.wrappedValue.toggle() }
             } label: {
                 HStack {
-                    Text(selectedCondition?.name ?? "Select condition")
-                        .foregroundStyle(selectedCondition != nil ? campusTheme.textPrimary : campusTheme.textMuted)
+                    Text(selected?.name ?? placeholder)
+                        .foregroundStyle(selected != nil ? campusTheme.textPrimary : campusTheme.textMuted)
                     Spacer()
                     Image(systemName: "chevron.down")
                         .font(.system(size: 13))
                         .foregroundStyle(campusTheme.textMuted)
-                        .rotationEffect(.degrees(showConditionPicker ? 180 : 0))
+                        .rotationEffect(.degrees(isOpen.wrappedValue ? 180 : 0))
                 }
                 .editListingFieldChrome()
             }
             .buttonStyle(.plain)
 
-            if showConditionPicker {
+            if isOpen.wrappedValue {
                 VStack(spacing: 0) {
-                    ForEach(editConditions) { cond in
+                    ForEach(options) { option in
                         Button {
-                            selectedConditionID = cond.id
-                            withAnimation { showConditionPicker = false }
+                            selectedID.wrappedValue = option.id
+                            withAnimation { isOpen.wrappedValue = false }
                         } label: {
                             HStack {
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(cond.name)
+                                    Text(option.name)
                                         .font(Theme.syne(15, weight: .medium))
                                         .foregroundStyle(campusTheme.textPrimary)
-                                    Text(cond.desc)
+                                    Text(option.desc)
                                         .font(Theme.syne(12))
                                         .foregroundStyle(campusTheme.textMuted)
                                 }
                                 Spacer()
-                                if selectedConditionID == cond.id {
+                                if selected?.id == option.id {
                                     Circle()
                                         .fill(campusTheme.primary)
                                         .frame(width: 8, height: 8)
@@ -276,7 +338,7 @@ struct EditListingView: View {
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        if cond.id != editConditions.last?.id {
+                        if option.id != options.last?.id {
                             Divider().overlay(campusTheme.border)
                         }
                     }
