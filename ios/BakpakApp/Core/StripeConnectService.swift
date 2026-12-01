@@ -402,7 +402,7 @@ struct PayoutSetupDoneView: View {
                     .padding(.bottom, 28)
 
                 VStack(spacing: 10) {
-                    Text("You’re all set")
+                    Text(ready ? "You’re all set" : "You’re done")
                         .font(Theme.syne(30, weight: .bold))
                         .foregroundStyle(theme.textPrimary)
                     Text(message)
