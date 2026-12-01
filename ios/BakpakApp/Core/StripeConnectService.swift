@@ -198,30 +198,58 @@ final class StripeConnectService {
             onboarding.delegate = handler
             onboarding.present(from: host)
             // Stripe builds its own navigation controller for the sheet.
-            let sheet = host.presentedViewController
-            if let sheet { Self.matchAppChrome(sheet) }
-            if !wasComplete, let sheet {
+            if let sheet = host.presentedViewController { Self.matchAppChrome(sheet) }
+            if !wasComplete {
                 watcher = Task { [weak self] in
-                    await self?.closeWhenSetUp(sheet: sheet, handler: handler)
+                    await self?.showDoneWhenSetUp(host: host, handler: handler)
                 }
             }
         }
     }
 
-    /// Stripe's sheet can sit on a spinner after the last step instead of closing, so
-    /// watch the account and close it as soon as Stripe says payouts are set up.
-    private func closeWhenSetUp(sheet: UIViewController, handler: OnboardingExitHandler) async {
-        while !Task.isCancelled {
-            try? await Task.sleep(for: .seconds(3))
-            guard !Task.isCancelled, sheet.presentingViewController != nil else { return }
+    /// Stripe's sheet stays on its last screen after the seller finishes instead of
+    /// closing, so it isn't obvious they're done. Watch the account and, as soon as
+    /// Stripe has everything, cover the sheet with a "you're all set" screen.
+    private func showDoneWhenSetUp(host: UIViewController, handler: OnboardingExitHandler) async {
+        // Stops when the seller closes the sheet (the exit handler cancels this task);
+        // the cap only guards against a sheet that vanished without telling us.
+        let deadline = Date().addingTimeInterval(45 * 60)
+        while !Task.isCancelled, Date() < deadline {
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled else { return }
             guard let status = try? await fetchStatus() else { continue }
             let done = status.onboardingComplete == true
                 || (status.detailsSubmitted == true && (status.requirementsDue ?? []).isEmpty)
-            if done {
-                sheet.dismiss(animated: true) { handler.finish() }
-                return
-            }
+            guard done else { continue }
+            // Look the sheet up now rather than when it opened: Stripe can still be
+            // presenting it (e.g. right after the authenticator code prompt closes).
+            guard let sheet = host.presentedViewController, !sheet.isBeingDismissed else { continue }
+            presentDone(over: sheet, host: host, ready: status.onboardingComplete == true, handler: handler)
+            return
         }
+    }
+
+    private func presentDone(
+        over sheet: UIViewController,
+        host: UIViewController,
+        ready: Bool,
+        handler: OnboardingExitHandler
+    ) {
+        // Sits on whatever Stripe is showing at the top of its own stack.
+        var top = sheet
+        while let presented = top.presentedViewController, !presented.isBeingDismissed {
+            top = presented
+        }
+        let done = PayoutSetupDoneController(ready: ready) { [weak host] in
+            guard let host else { return handler.finish() }
+            host.dismiss(animated: true) { handler.finish() }
+        }
+        done.onGone = { handler.finish() }
+        done.modalPresentationStyle = .overCurrentContext
+        done.modalTransitionStyle = .crossDissolve
+        top.definesPresentationContext = true
+        Motion.haptic(.medium)
+        top.present(done, animated: true)
     }
 
     /// Close / Done buttons in black (white in dark mode) instead of iOS's default blue.
@@ -278,7 +306,9 @@ final class StripeConnectService {
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         let window = scenes.flatMap(\.windows).first(where: \.isKeyWindow)
         var controller = window?.rootViewController
-        while let presented = controller?.presentedViewController {
+        // Skip a sheet that's on its way out (the authenticator code prompt closes just
+        // before payout setup opens), or Stripe's sheet would have nothing to sit on.
+        while let presented = controller?.presentedViewController, !presented.isBeingDismissed {
             controller = presented
         }
         return controller
@@ -311,5 +341,137 @@ private final class OnboardingExitHandler: AccountOnboardingControllerDelegate {
     func finish() {
         onExit?()
         onExit = nil
+    }
+}
+
+/// Covers Stripe's setup sheet once the seller has finished, so it's obvious they're done.
+private final class PayoutSetupDoneController: UIHostingController<PayoutSetupDoneView> {
+    /// Runs once the screen goes away, however it was closed.
+    var onGone: (() -> Void)?
+
+    init(ready: Bool, onClose: @escaping () -> Void) {
+        super.init(rootView: PayoutSetupDoneView(ready: ready, onClose: onClose))
+    }
+
+    @available(*, unavailable)
+    required init?(coder _: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .clear
+        // Swiping the sheet down would skip the Done button; keep it a deliberate tap.
+        isModalInPresentation = true
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        onGone?()
+        onGone = nil
+    }
+}
+
+struct PayoutSetupDoneView: View {
+    /// Stripe has fully switched payouts on (otherwise it's still checking the details).
+    let ready: Bool
+    let onClose: () -> Void
+
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var appeared = false
+
+    private var theme: CampusTheme {
+        CampusTheme.from(
+            schoolName: nil,
+            appearance: colorScheme == .dark ? .dark : .light,
+            monochrome: UserDefaults.standard.bool(forKey: "popup.monochrome")
+        )
+    }
+
+    private var isDark: Bool { colorScheme == .dark }
+
+    var body: some View {
+        ZStack {
+            AuroraBackground()
+                .environment(\.campusTheme, theme)
+
+            VStack(spacing: 0) {
+                Spacer()
+
+                checkBadge
+                    .scaleEffect(appeared ? 1 : 0.4)
+                    .opacity(appeared ? 1 : 0)
+                    .padding(.bottom, 28)
+
+                VStack(spacing: 10) {
+                    Text("You’re all set")
+                        .font(Theme.syne(30, weight: .bold))
+                        .foregroundStyle(theme.textPrimary)
+                    Text(message)
+                        .font(Theme.syne(16, weight: .medium))
+                        .foregroundStyle(theme.textMuted)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.horizontal, 32)
+                .opacity(appeared ? 1 : 0)
+                .offset(y: appeared ? 0 : 10)
+
+                Spacer()
+
+                VStack(spacing: 12) {
+                    Text("You can close this screen.")
+                        .font(Theme.syne(14, weight: .medium))
+                        .foregroundStyle(theme.textMuted)
+                    Button(action: onClose) {
+                        Text("Done")
+                            .font(Theme.syne(16, weight: .semibold))
+                            .foregroundStyle(isDark ? Color.black : Color.white)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 56)
+                            .background(isDark ? Color.white : Color.black, in: Capsule())
+                    }
+                    .buttonStyle(BouncyButtonStyle(pressedScale: 0.97))
+                    .accessibilityHint("Closes payout setup")
+                }
+                .padding(.horizontal, 20)
+                .padding(.bottom, 24)
+                .opacity(appeared ? 1 : 0)
+            }
+        }
+        .environment(\.campusTheme, theme)
+        .onAppear {
+            withAnimation(.spring(response: 0.5, dampingFraction: 0.7).delay(0.1)) {
+                appeared = true
+            }
+        }
+    }
+
+    private var message: String {
+        ready
+            ? "Payouts are set up. You can cash out your sales to your bank anytime."
+            : "Stripe has your details and is giving them a quick check, which usually takes a few minutes. You’ll be able to cash out once it’s done."
+    }
+
+    private var checkBadge: some View {
+        ZStack {
+            glassCircle
+                .frame(width: 112, height: 112)
+            Image(systemName: "checkmark")
+                .font(.system(size: 44, weight: .bold))
+                .foregroundStyle(theme.textPrimary)
+        }
+        .accessibilityHidden(true)
+    }
+
+    @ViewBuilder
+    private var glassCircle: some View {
+        if #available(iOS 26.0, *) {
+            Circle()
+                .fill(Color.white.opacity(isDark ? 0.06 : 0.25))
+                .glassEffect(.regular, in: Circle())
+        } else {
+            Circle()
+                .fill(.ultraThinMaterial)
+                .overlay(Circle().strokeBorder(Color.white.opacity(isDark ? 0.18 : 0.6), lineWidth: 1))
+        }
     }
 }
