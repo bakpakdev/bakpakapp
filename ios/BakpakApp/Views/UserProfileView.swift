@@ -1,23 +1,20 @@
 import SwiftUI
 
+/// Closet / Sold / Reviews, same as your own profile. Sold drops out when the seller hides it.
 private enum PublicProfileTab: String, CaseIterable {
-    case shop, reviews
+    case closet, sold, reviews
 
     var title: String {
         switch self {
-        case .shop: return "Shop"
+        case .closet: return "Closet"
+        case .sold: return "Sold"
         case .reviews: return "Reviews"
-        }
-    }
-
-    var icon: String {
-        switch self {
-        case .shop: return "tshirt"
-        case .reviews: return "star"
         }
     }
 }
 
+/// Someone else's profile, in the same "closet first" glass layout as `ProfileView`:
+/// centered photo with a glass ring, counts, Follow / Message pills, then the closet.
 struct UserProfileView: View {
     let userId: String
 
@@ -25,13 +22,14 @@ struct UserProfileView: View {
     @EnvironmentObject private var authVM: AuthViewModel
     @EnvironmentObject private var blockStore: BlockStore
     @Environment(\.campusTheme) private var campusTheme
+    @Environment(\.dismiss) private var dismiss
 
     @State private var user: User?
     @State private var products: [Product] = []
     @State private var isLoading = true
     @State private var errorMessage: String?
 
-    @State private var activeTab: PublicProfileTab = .shop
+    @State private var activeTab: PublicProfileTab = .closet
     @State private var followCounts = FollowCounts()
     @State private var isFollowing = false
     @State private var followBusy = false
@@ -44,6 +42,7 @@ struct UserProfileView: View {
     @State private var isUnavailable = false
     /// The seller's Settings → Privacy choices. Your own profile always shows everything.
     @State private var privacy = ProfilePrivacy()
+    @State private var contentWidth: CGFloat = UIScreen.main.bounds.width
 
     private let service = ProductService()
     private let feedColumns = 3
@@ -60,6 +59,11 @@ struct UserProfileView: View {
         return "Seller"
     }
 
+    private var usernameHandle: String? {
+        guard let u = user?.username.trimmingCharacters(in: .whitespacesAndNewlines), !u.isEmpty else { return nil }
+        return "@\(u)"
+    }
+
     private var universityLabel: String {
         if let c = user?.country?.trimmingCharacters(in: .whitespacesAndNewlines), !c.isEmpty {
             return CampusTheme.displaySchoolName(c)
@@ -71,6 +75,13 @@ struct UserProfileView: View {
 
     private var sellerCampusTheme: CampusTheme {
         CampusTheme.from(schoolName: user?.country, appearance: appState.appearance, monochrome: appState.monochrome)
+    }
+
+    /// Black text on the white pill in dark mode, white on black in light mode.
+    private var onPillText: Color { campusTheme.isDark ? .black : .white }
+
+    private var visibleTabs: [PublicProfileTab] {
+        PublicProfileTab.allCases.filter { $0 != .sold || privacy.showSoldItems }
     }
 
     /// Opens the report form for this person, with their active listings to pick from.
@@ -101,118 +112,63 @@ struct UserProfileView: View {
     private var soldCount: Int { soldShopItems.count }
 
     var body: some View {
-        GeometryReader { geo in
-            let horizontalPad: CGFloat = 20
-            let gridGap: CGFloat = 10
-            let usable = geo.size.width - (horizontalPad * 2) - (gridGap * CGFloat(feedColumns - 1))
-            let itemSize = usable / CGFloat(feedColumns)
+        // Grid size comes from a measured width rather than a GeometryReader around the page
+        // (on iOS 26 the reader's closure stopped re-running on state changes; see ProfileView).
+        let horizontalPad: CGFloat = 20
+        let gridGap: CGFloat = 10
+        let usable = contentWidth - (horizontalPad * 2) - (gridGap * CGFloat(feedColumns - 1))
+        let itemSize = max(usable / CGFloat(feedColumns), 1)
 
-            ZStack(alignment: .top) {
-                AuroraBackground()
+        ZStack(alignment: .top) {
+            AuroraBackground()
 
-                if isUnavailable {
-                    VStack(spacing: 12) {
-                        Image(systemName: "person.slash")
-                            .font(.system(size: 36, weight: .medium))
-                            .foregroundStyle(campusTheme.textMuted)
-                        Text("User unavailable")
-                            .font(Theme.syne(17, weight: .bold))
-                        Text("You can’t view this profile.")
-                            .font(Theme.syne(14))
-                            .foregroundStyle(campusTheme.textMuted)
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else if isLoading && user == nil {
-                    ProgressView()
-                        .tint(campusTheme.primary)
+            if isUnavailable || (isLoading && user == nil) || (errorMessage != nil && user == nil) {
+                VStack(spacing: 0) {
+                    topBar
+                        .padding(.top, Self.statusBarInset + 22)
+                        .padding(.horizontal, horizontalPad)
+                    statusView
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else if let errorMessage, user == nil {
-                    VStack(spacing: 12) {
-                        Image(systemName: "person.crop.circle.badge.exclamationmark")
-                            .font(.system(size: 36, weight: .medium))
-                            .foregroundStyle(campusTheme.primary.opacity(0.75))
-                        Text("Couldn't load profile")
-                            .font(Theme.syne(17, weight: .bold))
-                        Text(errorMessage)
-                            .font(Theme.syne(14))
-                            .foregroundStyle(campusTheme.textMuted)
-                            .multilineTextAlignment(.center)
-                            .padding(.horizontal, 28)
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else {
-                    ScrollView(showsIndicators: false) {
-                        VStack(alignment: .leading, spacing: 0) {
-                            identityCard
-                                .padding(.horizontal, horizontalPad)
-                                .padding(.top, 12)
-                                .padding(.bottom, 12)
-
-                            statsRow
-                                .padding(.horizontal, horizontalPad)
-                                .padding(.bottom, 12)
-
-                            actionButtons
-                                .padding(.horizontal, horizontalPad)
-                                .padding(.bottom, 26)
-
-                            tabChips
-                                .padding(.horizontal, horizontalPad)
-                                .padding(.bottom, 16)
-
-                            switch activeTab {
-                            case .shop:
-                                shopSection(itemSize: itemSize, horizontalPad: horizontalPad, gridGap: gridGap)
-                            case .reviews:
-                                SellerReviewsSection(
-                                    reviews: reviews,
-                                    isLoading: reviewsLoading,
-                                    isOwnProfile: isOwnProfile,
-                                    purchases: purchases,
-                                    onLeaveReview: { showLeaveReview = true }
-                                )
-                                .padding(.horizontal, horizontalPad)
-                            }
-                        }
-                        .padding(.bottom, 40)
-                    }
-                    .refreshable { await reload() }
                 }
+            } else {
+                ScrollView(showsIndicators: false) {
+                    VStack(spacing: 0) {
+                        topBar
+                            .padding(.top, Self.statusBarInset + 22)
+                            .padding(.horizontal, horizontalPad)
+                            .padding(.bottom, 6)
+
+                        heroSection
+                            .padding(.horizontal, horizontalPad)
+                            .padding(.bottom, 18)
+
+                        actionButtons
+                            .padding(.horizontal, horizontalPad)
+                            .padding(.bottom, 16)
+
+                        closetTabs
+                            .padding(.horizontal, horizontalPad)
+                            .padding(.bottom, 14)
+
+                        feed(itemSize: itemSize, horizontalPad: horizontalPad, gridGap: gridGap)
+
+                        Spacer(minLength: 110)
+                    }
+                }
+                .refreshable { await reload() }
             }
         }
-        .navigationTitle(displayName)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            if !isOwnProfile && !isUnavailable {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Menu {
-                        Button(role: .destructive) {
-                            reportUser()
-                        } label: {
-                            Label("Report", systemImage: "flag")
-                        }
-                        Button(role: isBlocked ? nil : .destructive) {
-                            if isBlocked {
-                                Task {
-                                    await blockStore.unblock(userId: userId)
-                                    isBlocked = false
-                                    Motion.haptic(.light)
-                                }
-                            } else {
-                                showBlockConfirm = true
-                            }
-                        } label: {
-                            Label(isBlocked ? "Unblock" : "Block", systemImage: "hand.raised")
-                        }
-                    } label: {
-                        Image(systemName: "ellipsis")
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(campusTheme.textPrimary)
-                            .frame(width: 32, height: 32)
-                            .contentShape(Rectangle())
-                    }
-                    .accessibilityLabel("Report or block")
-                }
+        .preferredColorScheme(campusTheme.isDark ? .dark : .light)
+        .toolbar(.hidden, for: .navigationBar)
+        .navigationBarBackButtonHidden(true)
+        .hidesSystemNavigationBar(true)
+        .ignoresSafeArea(edges: .top)
+        .topEdgeScrim(aurora: true)
+        .background {
+            GeometryReader { geo in
+                Color.clear
+                    .onAppear { contentWidth = geo.size.width }
+                    .onChange(of: geo.size.width) { contentWidth = $0 }
             }
         }
         .overlay {
@@ -239,7 +195,6 @@ struct UserProfileView: View {
                 .zIndex(20)
             }
         }
-        .campusScreenStyle()
         .task {
             await blockStore.refreshIfNeeded()
             isBlocked = blockStore.didIBlock(userId)
@@ -264,112 +219,195 @@ struct UserProfileView: View {
         }
     }
 
-    // MARK: - Header
+    // MARK: - Status (unavailable / loading / error)
 
-    private var identityCard: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .center, spacing: 14) {
-                ZStack(alignment: .bottomTrailing) {
-                    AsyncImage(url: URL(string: user?.avatar ?? "")) { img in
-                        img.resizable().scaledToFill()
-                    } placeholder: {
-                        ZStack {
-                            campusTheme.elevatedSurface
-                            Text(String(displayName.prefix(1)).uppercased())
-                                .font(Theme.syne(28, weight: .bold))
-                                .foregroundStyle(campusTheme.textPrimary)
-                        }
-                    }
-                    .frame(width: 80, height: 80)
-                    .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-
-                    if user?.isVerified == true {
-                        Image(systemName: "checkmark.seal.fill")
-                            .font(.system(size: 18))
-                            .foregroundStyle(campusTheme.tint)
-                            .background(Circle().fill(campusTheme.surface).padding(-2))
-                            .offset(x: 4, y: 4)
-                    }
-                }
-
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(displayName)
-                        .font(Theme.syne(20, weight: .bold))
-                        .foregroundStyle(campusTheme.textPrimary)
-                        .lineLimit(1)
-
-                    RatingBadge(reviews: reviews)
-
-                    if let username = user?.username, !username.isEmpty,
-                       displayName.caseInsensitiveCompare(username) != .orderedSame {
-                        Text("@\(username)")
-                            .font(Theme.syne(13, weight: .medium))
-                            .foregroundStyle(campusTheme.textMuted)
-                    }
-
-                    if privacy.showSchoolBadge {
-                    HStack(spacing: 8) {
-                        HStack(spacing: 5) {
-                            Circle()
-                                .fill(sellerCampusTheme.secondary)
-                                .frame(width: 6, height: 6)
-                            Text(sellerCampusTheme.shortName)
-                                .font(Theme.syne(10, weight: .black))
-                                .tracking(0.5)
-                        }
-                        .foregroundStyle(sellerCampusTheme.primary)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(campusTheme.elevatedSurface)
-                        .clipShape(Capsule())
-
-                        Text(universityLabel)
-                            .font(Theme.syne(12, weight: .medium))
-                            .foregroundStyle(campusTheme.textMuted)
-                            .lineLimit(1)
-                    }
-                    }
-                }
-                Spacer(minLength: 0)
+    @ViewBuilder
+    private var statusView: some View {
+        if isUnavailable {
+            VStack(spacing: 12) {
+                Image(systemName: "person.slash")
+                    .font(.system(size: 36, weight: .medium))
+                    .foregroundStyle(campusTheme.textMuted)
+                Text("User unavailable")
+                    .font(Theme.syne(17, weight: .bold))
+                    .foregroundStyle(campusTheme.textPrimary)
+                Text("You can’t view this profile.")
+                    .font(Theme.syne(14))
+                    .foregroundStyle(campusTheme.textMuted)
             }
+        } else if let errorMessage, user == nil {
+            VStack(spacing: 12) {
+                Image(systemName: "person.crop.circle.badge.exclamationmark")
+                    .font(.system(size: 36, weight: .medium))
+                    .foregroundStyle(campusTheme.textMuted)
+                Text("Couldn't load profile")
+                    .font(Theme.syne(17, weight: .bold))
+                    .foregroundStyle(campusTheme.textPrimary)
+                Text(errorMessage)
+                    .font(Theme.syne(14))
+                    .foregroundStyle(campusTheme.textMuted)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 28)
+            }
+        } else {
+            ProgressView()
+                .tint(campusTheme.textPrimary)
+        }
+    }
+
+    // MARK: - Top bar
+
+    /// Real status bar / Dynamic Island height. The page ignores the top safe area, so read
+    /// it from the window rather than the layout.
+    private static var statusBarInset: CGFloat {
+        let window = UIApplication.shared.connectedScenes
+            .compactMap { ($0 as? UIWindowScene)?.keyWindow }
+            .first
+        return max(window?.safeAreaInsets.top ?? 0, 20)
+    }
+
+    private var topBar: some View {
+        HStack(spacing: 10) {
+            Button {
+                Motion.haptic(.light)
+                dismiss()
+            } label: {
+                glassCircle("chevron.left", weight: .semibold)
+            }
+            .buttonStyle(BouncyButtonStyle(pressedScale: 0.92))
+            .accessibilityLabel("Back")
+
+            Spacer(minLength: 8)
+
+            if let handle = usernameHandle, !isUnavailable {
+                Text(handle)
+                    .font(Theme.syne(15, weight: .semibold))
+                    .foregroundStyle(campusTheme.textMuted)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+            }
+
+            Spacer(minLength: 8)
+
+            if !isOwnProfile && !isUnavailable && user != nil {
+                Menu {
+                    Button(role: .destructive) {
+                        reportUser()
+                    } label: {
+                        Label("Report", systemImage: "flag")
+                    }
+                    Button(role: isBlocked ? nil : .destructive) {
+                        if isBlocked {
+                            Task {
+                                await blockStore.unblock(userId: userId)
+                                isBlocked = false
+                                Motion.haptic(.light)
+                            }
+                        } else {
+                            showBlockConfirm = true
+                        }
+                    } label: {
+                        Label(isBlocked ? "Unblock" : "Block", systemImage: "hand.raised")
+                    }
+                } label: {
+                    glassCircle("ellipsis", weight: .semibold)
+                        .contentShape(Circle())
+                }
+                .accessibilityLabel("Report or block")
+            } else {
+                // Keeps the handle centered.
+                Color.clear.frame(width: 44, height: 44)
+            }
+        }
+    }
+
+    private func glassCircle(_ systemName: String, weight: Font.Weight = .medium) -> some View {
+        Image(systemName: systemName)
+            .font(.system(size: 16, weight: weight))
+            .foregroundStyle(campusTheme.textPrimary)
+            .frame(width: 44, height: 44)
+            .background(Circle().fill(campusTheme.glass))
+            .overlay(Circle().stroke(campusTheme.border, lineWidth: 1))
+    }
+
+    // MARK: - Hero
+
+    private var heroSection: some View {
+        VStack(spacing: 0) {
+            AvatarView(
+                urlString: user?.avatar,
+                size: 88,
+                cornerRadius: 44,
+                initials: displayName
+            )
+            .padding(4)
+            .background(
+                Circle().fill(
+                    LinearGradient(
+                        colors: [
+                            Color.white.opacity(campusTheme.isDark ? 0.55 : 0.95),
+                            Color.white.opacity(campusTheme.isDark ? 0.08 : 0.35)
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+            )
+            .shadow(color: Color.black.opacity(0.25), radius: 14, y: 8)
+
+            Text(displayName)
+                .font(Theme.syne(26, weight: .bold))
+                .foregroundStyle(campusTheme.textPrimary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+                .padding(.top, 12)
+
+            HStack(spacing: 8) {
+                RatingBadge(reviews: reviews)
+                if privacy.showSchoolBadge {
+                    Text(universityLabel)
+                        .font(Theme.syne(12, weight: .medium))
+                        .foregroundStyle(campusTheme.textMuted)
+                        .lineLimit(1)
+                }
+                if user?.isVerified == true {
+                    Image(systemName: "checkmark.seal.fill")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(campusTheme.textPrimary)
+                        .accessibilityLabel("Verified")
+                }
+            }
+            .padding(.top, 4)
 
             if let bio = user?.bio?.trimmingCharacters(in: .whitespacesAndNewlines), !bio.isEmpty {
                 Text(bio)
-                    .font(Theme.syne(14))
+                    .font(Theme.syne(13))
                     .foregroundStyle(campusTheme.textMuted)
-                    .lineSpacing(3)
+                    .multilineTextAlignment(.center)
+                    .lineSpacing(2)
+                    .padding(.top, 8)
+                    .padding(.horizontal, 12)
             }
-        }
-        .padding(12)
-        .background(cardBackground())
-    }
 
-    private var statsRow: some View {
-        HStack(spacing: 0) {
-            profileStat(value: "\(listingCount)", label: "Listings")
-            if privacy.showSoldItems {
-                statDivider
-                profileStat(value: "\(soldCount)", label: "Sold")
+            HStack(spacing: 0) {
+                profileStat(value: "\(listingCount)", label: listingCount == 1 ? "listing" : "listings")
+                if privacy.showSoldItems {
+                    profileStat(value: "\(soldCount)", label: "sold")
+                }
+                if privacy.showFollowerCounts {
+                    profileStat(value: "\(followCounts.followers)", label: "followers")
+                    profileStat(value: "\(followCounts.following)", label: "following")
+                }
             }
-            if privacy.showFollowerCounts {
-                statDivider
-                profileStat(value: "\(followCounts.followers)", label: "Followers")
-                statDivider
-                profileStat(value: "\(followCounts.following)", label: "Following")
-            }
+            .padding(.top, 16)
         }
-        .padding(.vertical, 16)
-        .background(cardBackground())
-    }
-
-    private var statDivider: some View {
-        Rectangle().fill(campusTheme.border).frame(width: 1, height: 36)
+        .frame(maxWidth: .infinity)
     }
 
     private func profileStat(value: String, label: String) -> some View {
-        VStack(spacing: 6) {
+        VStack(spacing: 3) {
             Text(value)
-                .font(Theme.syne(22, weight: .bold))
+                .font(Theme.syne(19, weight: .bold))
                 .foregroundStyle(campusTheme.textPrimary)
             Text(label)
                 .font(Theme.syne(11, weight: .medium))
@@ -380,27 +418,17 @@ struct UserProfileView: View {
         .frame(maxWidth: .infinity)
     }
 
+    // MARK: - Follow / Message
+
     @ViewBuilder
     private var actionButtons: some View {
         if isOwnProfile {
             Button {
                 appState.path.append(.editProfile)
             } label: {
-                Text("Edit Profile")
-                    .font(Theme.syne(15, weight: .bold))
-                    .foregroundStyle(.white)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 56)
-                    .background(campusTheme.primary)
-                    .clipShape(Capsule())
+                pillLabel(icon: "pencil", title: "Edit profile", filled: true)
             }
             .buttonStyle(BouncyButtonStyle(pressedScale: 0.97))
-        } else if isUnavailable {
-            Text("This user isn’t available.")
-                .font(Theme.syne(14, weight: .semibold))
-                .foregroundStyle(campusTheme.textMuted)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 8)
         } else if isBlocked {
             VStack(spacing: 10) {
                 Text("you blocked this person")
@@ -413,13 +441,7 @@ struct UserProfileView: View {
                         Motion.haptic(.light)
                     }
                 } label: {
-                    Text("unblock")
-                        .font(Theme.syne(15, weight: .semibold))
-                        .foregroundStyle(campusTheme.textPrimary)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 56)
-                        .background(campusTheme.elevatedSurface)
-                        .clipShape(Capsule())
+                    pillLabel(icon: "hand.raised", title: "Unblock", filled: false)
                 }
                 .buttonStyle(BouncyButtonStyle(pressedScale: 0.97))
             }
@@ -428,17 +450,11 @@ struct UserProfileView: View {
                 Button {
                     Task { await toggleFollow() }
                 } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: isFollowing ? "checkmark" : "person.badge.plus")
-                            .font(.system(size: 14, weight: .semibold))
-                        Text(isFollowing ? "Following" : "Follow")
-                            .font(Theme.syne(15, weight: .bold))
-                    }
-                    .foregroundStyle(isFollowing ? campusTheme.textPrimary : .white)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 56)
-                    .background(isFollowing ? campusTheme.elevatedSurface : campusTheme.primary)
-                    .clipShape(Capsule())
+                    pillLabel(
+                        icon: isFollowing ? "checkmark" : "person.badge.plus",
+                        title: isFollowing ? "Following" : "Follow",
+                        filled: !isFollowing
+                    )
                 }
                 .buttonStyle(BouncyButtonStyle(pressedScale: 0.97))
                 .disabled(followBusy)
@@ -448,116 +464,99 @@ struct UserProfileView: View {
                     Motion.haptic(.medium)
                     appState.path.append(.conversation("", userId, nil))
                 } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: "bubble.left.and.bubble.right")
-                            .font(.system(size: 13, weight: .semibold))
-                        Text("Message")
-                            .font(Theme.syne(15, weight: .bold))
-                    }
-                    .foregroundStyle(campusTheme.textPrimary)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 56)
-                    .background(campusTheme.surface)
-                    .clipShape(Capsule())
-                    .overlay(Capsule().stroke(campusTheme.border, lineWidth: 1))
+                    pillLabel(icon: "bubble.left", title: "Message", filled: false)
                 }
                 .buttonStyle(BouncyButtonStyle(pressedScale: 0.97))
             }
         }
     }
 
-    private var tabChips: some View {
+    /// Filled = the white (dark mode) / black (light mode) pill; otherwise see-through glass.
+    private func pillLabel(icon: String, title: String, filled: Bool) -> some View {
         HStack(spacing: 8) {
-            ForEach(PublicProfileTab.allCases, id: \.self) { tab in
+            Image(systemName: icon)
+                .font(.system(size: 14, weight: .semibold))
+            Text(title)
+                .font(Theme.syne(15, weight: .bold))
+                .lineLimit(1)
+        }
+        .foregroundStyle(filled ? onPillText : campusTheme.textPrimary)
+        .frame(maxWidth: .infinity)
+        .frame(height: 50)
+        .background(Capsule().fill(filled ? campusTheme.textPrimary : campusTheme.glass))
+        .overlay(Capsule().stroke(filled ? Color.clear : campusTheme.border, lineWidth: 1))
+        .contentShape(Capsule())
+    }
+
+    // MARK: - Closet / Sold / Reviews
+
+    private var closetTabs: some View {
+        HStack(spacing: 4) {
+            ForEach(visibleTabs, id: \.self) { tab in
                 let isActive = activeTab == tab
                 Button {
                     Motion.haptic(.light)
                     withAnimation(Motion.snappy) { activeTab = tab }
                 } label: {
-                    HStack(spacing: 10) {
-                        Image(systemName: tab.icon)
-                            .font(.system(size: 15, weight: .medium))
-                            .foregroundStyle(isActive ? Color.white : campusTheme.textPrimary)
-                            .frame(width: 42, height: 42)
-                            .background(Circle().fill(isActive ? Color.white.opacity(0.18) : campusTheme.surface))
-                            .overlay(Circle().stroke(isActive ? Color.white.opacity(0.35) : Color.clear, lineWidth: 1))
-                        Text(tab == .reviews && !reviews.isEmpty ? "Reviews (\(reviews.count))" : tab.title)
-                            .font(Theme.syne(14, weight: .semibold))
-                            .foregroundStyle(isActive ? Color.white : campusTheme.textPrimary)
-                            .lineLimit(1)
-                        Spacer(minLength: 0)
-                    }
-                    .padding(.leading, 5)
-                    .padding(.trailing, 14)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 52)
-                    .background(isActive ? campusTheme.primary : campusTheme.elevatedSurface)
-                    .clipShape(Capsule())
+                    Text(tab.title)
+                        .font(Theme.syne(13, weight: .bold))
+                        .foregroundStyle(isActive ? onPillText : campusTheme.textMuted)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 38)
+                        .background(Capsule().fill(isActive ? campusTheme.textPrimary : Color.clear))
+                        .contentShape(Capsule())
                 }
                 .buttonStyle(BouncyButtonStyle(pressedScale: 0.96))
+                .accessibilityAddTraits(isActive ? .isSelected : [])
             }
         }
+        .padding(4)
+        .background(Capsule().fill(campusTheme.glass))
+        .overlay(Capsule().stroke(campusTheme.border, lineWidth: 1))
     }
-
-    private func cardBackground() -> some View {
-        RoundedRectangle(cornerRadius: 26, style: .continuous)
-            .fill(campusTheme.surface)
-            .overlay(
-                RoundedRectangle(cornerRadius: 26, style: .continuous)
-                    .stroke(campusTheme.border, lineWidth: 1)
-            )
-    }
-
-    // MARK: - Shop
 
     @ViewBuilder
-    private func shopSection(itemSize: CGFloat, horizontalPad: CGFloat, gridGap: CGFloat) -> some View {
-        if isLoading {
-            ProgressView()
-                .tint(campusTheme.primary)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 36)
-        } else if activeShopItems.isEmpty && soldShopItems.isEmpty {
-            VStack(spacing: 12) {
-                Image(systemName: "tshirt")
-                    .font(.system(size: 28, weight: .medium))
-                    .foregroundStyle(campusTheme.textMuted)
-                Text("No listings yet")
-                    .font(Theme.syne(17, weight: .bold))
-                    .foregroundStyle(campusTheme.textPrimary)
-                Text("This seller hasn’t posted anything yet.")
-                    .font(Theme.syne(14))
-                    .foregroundStyle(campusTheme.textMuted)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 28)
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 40)
-        } else {
-            VStack(alignment: .leading, spacing: 22) {
-                if activeShopItems.isEmpty {
-                    Text("No active listings")
-                        .font(Theme.syne(14, weight: .medium))
-                        .foregroundStyle(campusTheme.textMuted)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 18)
-                } else {
-                    productGrid(items: activeShopItems, itemSize: itemSize, horizontalPad: horizontalPad, gridGap: gridGap)
-                }
-
-                if !soldShopItems.isEmpty {
-                    VStack(alignment: .leading, spacing: 12) {
-                        Text("sold")
-                            .font(Theme.syne(18, weight: .semibold))
-                            .foregroundStyle(campusTheme.textPrimary)
-                            .padding(.horizontal, horizontalPad)
-
-                        productGrid(items: soldShopItems, itemSize: itemSize, horizontalPad: horizontalPad, gridGap: gridGap)
-                    }
-                    .padding(.top, activeShopItems.isEmpty ? 0 : 8)
-                }
+    private func feed(itemSize: CGFloat, horizontalPad: CGFloat, gridGap: CGFloat) -> some View {
+        switch activeTab {
+        case .reviews:
+            SellerReviewsSection(
+                reviews: reviews,
+                isLoading: reviewsLoading,
+                isOwnProfile: isOwnProfile,
+                purchases: purchases,
+                onLeaveReview: { showLeaveReview = true }
+            )
+            .padding(.horizontal, horizontalPad)
+        case .closet, .sold:
+            let items = activeTab == .closet ? activeShopItems : soldShopItems
+            if isLoading {
+                SoftListingSkeletonGrid(count: 4)
+                    .padding(.horizontal, horizontalPad)
+            } else if items.isEmpty {
+                emptyFeedView
+            } else {
+                productGrid(items: items, itemSize: itemSize, horizontalPad: horizontalPad, gridGap: gridGap)
             }
         }
+    }
+
+    private var emptyFeedView: some View {
+        let sold = activeTab == .sold
+        return VStack(spacing: 12) {
+            Image(systemName: sold ? "checkmark.seal" : "tshirt")
+                .font(.system(size: 28, weight: .medium))
+                .foregroundStyle(campusTheme.textMuted)
+            Text(sold ? "Nothing sold yet" : (soldShopItems.isEmpty ? "No listings yet" : "No active listings"))
+                .font(Theme.syne(17, weight: .bold))
+                .foregroundStyle(campusTheme.textPrimary)
+            Text(sold ? "Pieces they sell at a meetup show up here." : "This seller hasn’t posted anything yet.")
+                .font(Theme.syne(14))
+                .foregroundStyle(campusTheme.textMuted)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 28)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 40)
     }
 
     private func productGrid(
