@@ -132,14 +132,14 @@ struct SellerReviewCard: View {
                     Spacer(minLength: 0)
                 }
                 .padding(6)
-                .background(campusTheme.elevatedSurface)
+                .background(campusTheme.glassInset)
                 .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
             }
         }
         .padding(14)
         .background(
             RoundedRectangle(cornerRadius: 26, style: .continuous)
-                .fill(campusTheme.surface)
+                .fill(campusTheme.glass)
                 .overlay(
                     RoundedRectangle(cornerRadius: 26, style: .continuous)
                         .stroke(campusTheme.border, lineWidth: 1)
@@ -194,7 +194,7 @@ struct SellerReviewsSection: View {
                 .font(Theme.syne(34, weight: .bold))
                 .foregroundStyle(campusTheme.textPrimary)
                 .frame(width: 76, height: 76)
-                .background(campusTheme.elevatedSurface)
+                .background(campusTheme.glassInset)
                 .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
 
             VStack(alignment: .leading, spacing: 6) {
@@ -212,7 +212,7 @@ struct SellerReviewsSection: View {
         .padding(12)
         .background(
             RoundedRectangle(cornerRadius: 26, style: .continuous)
-                .fill(campusTheme.surface)
+                .fill(campusTheme.glass)
                 .overlay(
                     RoundedRectangle(cornerRadius: 26, style: .continuous)
                         .stroke(campusTheme.border, lineWidth: 1)
@@ -231,11 +231,11 @@ struct SellerReviewsSection: View {
                 Text(unreviewedCount > 0 ? "Leave a review" : "Edit your review")
                     .font(Theme.syne(15, weight: .bold))
             }
-            .foregroundStyle(.white)
+            // White pill on dark, black pill on light, like the rest of the glass screens.
+            .foregroundStyle(campusTheme.isDark ? Color.black : Color.white)
             .frame(maxWidth: .infinity)
-            .frame(height: 56)
-            .background(campusTheme.primary)
-            .clipShape(Capsule())
+            .frame(height: 50)
+            .background(Capsule().fill(campusTheme.textPrimary))
         }
         .buttonStyle(BouncyButtonStyle(pressedScale: 0.97))
     }

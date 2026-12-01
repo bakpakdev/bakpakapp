@@ -38,6 +38,7 @@ struct ProfileView: View {
     @State private var payoutStatus: PayoutAccountStatus?
     @State private var loadingBalance = false
     @State private var showShareCloset = false
+    @State private var contentWidth: CGFloat = UIScreen.main.bounds.width
 
     private let feedColumns = 3
 
@@ -78,46 +79,55 @@ struct ProfileView: View {
     private var onPillText: Color { campusTheme.isDark ? .black : .white }
 
     var body: some View {
-        GeometryReader { geo in
-            let horizontalPad: CGFloat = 20
-            let gridGap: CGFloat = 10
-            let usable = geo.size.width - (horizontalPad * 2) - (gridGap * CGFloat(feedColumns - 1))
-            let itemSize = usable / CGFloat(feedColumns)
+        // Size the grid from a measured width instead of building the page inside a
+        // GeometryReader: on iOS 26 the reader's closure stopped re-running when this view's
+        // state changed, so loaded listings, counts and light/dark colors never reached the
+        // screen (closet stuck on placeholders, 0 listings, white text in light mode).
+        let horizontalPad: CGFloat = 20
+        let gridGap: CGFloat = 10
+        let usable = contentWidth - (horizontalPad * 2) - (gridGap * CGFloat(feedColumns - 1))
+        let itemSize = max(usable / CGFloat(feedColumns), 1)
 
-            ZStack(alignment: .top) {
-                AuroraBackground()
+        ZStack(alignment: .top) {
+            AuroraBackground()
 
-                ScrollView(showsIndicators: false) {
-                    VStack(spacing: 0) {
-                        // Start the row below the status bar plus the aurora scrim's fade
-                        // (14pt) so the glass buttons aren't faded out at the top.
-                        topBar
-                            .padding(.top, Self.statusBarInset + 22)
-                            .padding(.horizontal, horizontalPad)
-                            .padding(.bottom, 6)
+            ScrollView(showsIndicators: false) {
+                VStack(spacing: 0) {
+                    // Start the row below the status bar plus the aurora scrim's fade
+                    // (14pt) so the glass buttons aren't faded out at the top.
+                    topBar
+                        .padding(.top, Self.statusBarInset + 22)
+                        .padding(.horizontal, horizontalPad)
+                        .padding(.bottom, 6)
 
-                        heroSection
-                            .padding(.horizontal, horizontalPad)
-                            .padding(.bottom, 20)
+                    heroSection
+                        .padding(.horizontal, horizontalPad)
+                        .padding(.bottom, 20)
 
-                        quickChips
-                            .padding(.horizontal, horizontalPad)
-                            .padding(.bottom, 18)
+                    quickChips
+                        .padding(.horizontal, horizontalPad)
+                        .padding(.bottom, 18)
 
-                        closetTabs
-                            .padding(.horizontal, horizontalPad)
-                            .padding(.bottom, 14)
+                    closetTabs
+                        .padding(.horizontal, horizontalPad)
+                        .padding(.bottom, 14)
 
-                        feed(itemSize: itemSize, horizontalPad: horizontalPad, gridGap: gridGap)
+                    feed(itemSize: itemSize, horizontalPad: horizontalPad, gridGap: gridGap)
 
-                        Spacer(minLength: 110)
-                    }
+                    Spacer(minLength: 110)
                 }
             }
-            .preferredColorScheme(campusTheme.isDark ? .dark : .light)
-            .toolbar(.hidden, for: .navigationBar)
-            .ignoresSafeArea(edges: .top)
-            .topEdgeScrim(aurora: true)
+        }
+        .preferredColorScheme(campusTheme.isDark ? .dark : .light)
+        .toolbar(.hidden, for: .navigationBar)
+        .ignoresSafeArea(edges: .top)
+        .topEdgeScrim(aurora: true)
+        .background {
+            GeometryReader { geo in
+                Color.clear
+                    .onAppear { contentWidth = geo.size.width }
+                    .onChange(of: geo.size.width) { contentWidth = $0 }
+            }
         }
         .task {
             await authVM.refreshMe()
