@@ -13,19 +13,22 @@ private let editConditions: [EditConditionOption] = [
     .init(id: "fair", name: "Fair", desc: "Used with noticeable wear"),
 ]
 
-/// Same sizes the Sell flow offers; the listing stores the name ("M", "One Size", ...).
-private let editSizes: [EditConditionOption] = [
-    .init(id: "XXS", name: "XXS", desc: "Extra extra small"),
-    .init(id: "XS", name: "XS", desc: "Extra small"),
-    .init(id: "S", name: "S", desc: "Small"),
-    .init(id: "M", name: "M", desc: "Medium"),
-    .init(id: "L", name: "L", desc: "Large"),
-    .init(id: "XL", name: "XL", desc: "Extra large"),
-    .init(id: "XXL", name: "XXL", desc: "2X large"),
-    .init(id: "XXXL", name: "XXXL", desc: "3X large"),
-    .init(id: "One Size", name: "One Size", desc: "Fits most / adjustable"),
-    .init(id: "Other", name: "Other", desc: "Numeric or custom size — note in description"),
-]
+/// Same size lists the Sell flow offers for each category (shoe sizes for shoes, waist sizes for
+/// bottoms, ...); the listing stores the name ("M", "9.5", "One Size", ...).
+private func editSizes(forCategory slug: String, womens: Bool) -> [EditConditionOption] {
+    let chart: ListingSizeChart = {
+        switch slug {
+        case "shoes": return womens ? .shoesWomen : .shoesMen
+        case "bottoms": return .bottoms
+        case "dresses": return .dresses
+        case "accessories": return .fitted
+        default: return .clothing
+        }
+    }()
+    return SellListingLookups.sizeOptions(for: chart).map {
+        EditConditionOption(id: $0.name, name: $0.name, desc: $0.desc)
+    }
+}
 
 /// The categories buyers filter by; the listing stores the slug (what Sell saves).
 private let editCategories: [EditConditionOption] = [
@@ -63,6 +66,8 @@ struct EditListingView: View {
     @State private var selectedBrand = ""
     @State private var selectedConditionID = ""
     @State private var size = ""
+    /// Women's listings get US women's shoe sizes; read from the tags Sell saved.
+    @State private var isWomensListing = false
     @State private var coverURL: String?
 
     @State private var showBrandSheet = false
@@ -160,7 +165,7 @@ struct EditListingView: View {
 
                             fieldBlock(icon: "ruler", title: "Size") {
                                 dropdown(
-                                    options: options(editSizes, keeping: size),
+                                    options: options(editSizes(forCategory: category, womens: isWomensListing), keeping: size),
                                     selectedID: $size,
                                     placeholder: "Select size",
                                     isOpen: $showSizePicker
@@ -454,6 +459,7 @@ struct EditListingView: View {
             category = product.category ?? ""
             selectedBrand = product.brand ?? ""
             size = product.size ?? ""
+            isWomensListing = product.tags?.contains(where: { $0.caseInsensitiveCompare("Women") == .orderedSame }) ?? false
             let condition = (product.condition ?? "").lowercased()
             if editConditions.contains(where: { $0.id == condition }) {
                 selectedConditionID = condition
