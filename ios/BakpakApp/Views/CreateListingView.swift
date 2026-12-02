@@ -1691,8 +1691,12 @@ struct CreateListingView: View {
         if let hintGroup {
             let gender = hintGroup == "dresses" ? "womens" : genderID
             if sellGroup(genderID: gender, groupID: hintGroup) != nil {
-                let fallbackPiece = hintGroup == "footwear" && (needle.contains("shoe") || needle.contains("trainer"))
-                    ? "sneakers" : "other"
+                let fallbackPiece: String = {
+                    guard hintGroup == "footwear" else { return "other" }
+                    if ["oxford", "derby", "brogue", "dress shoe"].contains(where: { needle.contains($0) }) { return "formal-shoes" }
+                    if needle.contains("shoe") || needle.contains("trainer") { return "sneakers" }
+                    return "other"
+                }()
                 return (gender, hintGroup, fallbackPiece)
             }
         }
