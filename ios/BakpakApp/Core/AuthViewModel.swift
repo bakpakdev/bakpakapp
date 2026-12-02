@@ -799,13 +799,22 @@ final class AuthViewModel: ObservableObject {
 
         do {
             // Ensure we have a session (deep link or temp-password sign-in).
+            var signupEmail = pendingSignupEmail
+            var passwordAlreadySet = false
             do {
-                _ = try await client.auth.session
+                let current = try await client.auth.session
+                signupEmail = signupEmail ?? current.user.email
             } catch {
-                if let email = pendingSignupEmail, let temp = pendingTempPassword {
+                guard let email = pendingSignupEmail, let temp = pendingTempPassword else { throw error }
+                do {
                     try await client.auth.signIn(email: email, password: temp)
-                } else {
-                    throw error
+                } catch {
+                    // A previous tap may already have saved this password (and replaced the
+                    // temp one). Try it before showing "Invalid login credentials".
+                    guard (try? await client.auth.signIn(email: email, password: password)) != nil else {
+                        throw error
+                    }
+                    passwordAlreadySet = true
                 }
             }
 
@@ -819,23 +828,30 @@ final class AuthViewModel: ObservableObject {
                 let school: String
             }
             struct CompleteSignupResponse: Decodable { let ok: Bool? }
-            let _: CompleteSignupResponse = try await APIClient.shared.request(
-                path: "/auth/campus-complete-signup",
-                method: "POST",
-                body: JSONEncoder().encode(
-                    CompleteSignupRequest(
-                        password: password,
-                        first_name: firstName,
-                        last_name: lastName,
-                        school: school
+            if !passwordAlreadySet {
+                let _: CompleteSignupResponse = try await APIClient.shared.request(
+                    path: "/auth/campus-complete-signup",
+                    method: "POST",
+                    body: JSONEncoder().encode(
+                        CompleteSignupRequest(
+                            password: password,
+                            first_name: firstName,
+                            last_name: lastName,
+                            school: school
+                        )
                     )
                 )
-            )
+            }
 
-            // Pick up the metadata the API just saved.
+            // Pick up the metadata the API just saved. If the password change ended the
+            // session (older API), sign straight back in with the password just created.
             let session: Session
             if let refreshed = try? await client.auth.refreshSession() {
                 session = refreshed
+            } else if let current = try? await client.auth.session {
+                session = current
+            } else if let email = signupEmail {
+                session = try await client.auth.signIn(email: email, password: password)
             } else {
                 session = try await client.auth.session
             }
