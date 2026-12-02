@@ -413,8 +413,18 @@ router.post('/campus-complete-signup', protectSupabase, async (req, res) => {
       return res.status(409).json({ message: 'This account already has a password. Sign in instead, or use Forgot password.' });
     }
 
+    // Set the password without updateUserById({ password }): Supabase treats that as a
+    // password change and revokes every session, which signs the student out mid-signup
+    // (the app then retries with the old temp password and gets "Invalid login credentials").
+    // set_signup_password comes from supabase/migrate_signup_password_keep_session.sql.
+    const setPw = await admin.rpc('set_signup_password', { p_user_id: user.id, p_password: password });
+    const passwordViaAdmin = Boolean(setPw.error);
+    if (setPw.error) {
+      console.error('campus-complete-signup set_signup_password (falling back to admin update):', setPw.error);
+    }
+
     const updated = await admin.auth.admin.updateUserById(user.id, {
-      password,
+      ...(passwordViaAdmin ? { password } : {}),
       user_metadata: {
         first_name: firstName,
         last_name: lastName,
