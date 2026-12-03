@@ -250,6 +250,9 @@ struct ProfileView: View {
                 )
             )
             .shadow(color: Color.black.opacity(0.25), radius: 14, y: 8)
+            // A photo that isn't square overflows its circle, and the overflow still takes
+            // touches, so keep the (non-interactive) avatar out of hit testing.
+            .allowsHitTesting(false)
 
             Text(displayName)
                 .font(Theme.syne(26, weight: .bold))
@@ -525,6 +528,10 @@ struct ProfileView: View {
                         ShopProductCell(product: item, itemSize: itemSize) {
                             appState.path.append(.productDetail(item.id))
                         }
+                        // The photo is scaled to fill, so a tall or wide one spills past
+                        // the tile; limit taps to the tile so it can't cover the tabs.
+                        .frame(width: itemSize, height: itemSize * 1.33)
+                        .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                     }
                     if rows[rowIdx].count < feedColumns {
                         ForEach(0 ..< (feedColumns - rows[rowIdx].count), id: \.self) { _ in
@@ -587,6 +594,17 @@ struct ProfileView: View {
 
     private func loadStats() async {
         guard let uid = authVM.user?.id else { return }
+        // On Supabase, follower counts come from FollowReviewService below. The old API's
+        // /users/:id has no database behind it any more and only logs an error.
+        if authVM.usesSupabase {
+            if let counts = try? await FollowReviewService.counts(userId: uid) {
+                await MainActor.run {
+                    stats.followers = counts.followers
+                    stats.following = counts.following
+                }
+            }
+            return
+        }
         struct UserCountDTO: Decodable {
             let products: Int?
             let followers: Int?
@@ -648,6 +666,14 @@ struct ProfileView: View {
                 stats = s
             }
         } catch {
+            // Switching tabs or opening a listing cancels this load. That isn't "no listings":
+            // keep what's on screen, and the next appearance loads again.
+            if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled {
+                await MainActor.run {
+                    if !products.isEmpty { loadingListings = false }
+                }
+                return
+            }
             await MainActor.run {
                 products = []
                 loadingListings = false
