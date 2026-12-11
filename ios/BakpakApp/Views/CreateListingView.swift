@@ -379,6 +379,7 @@ struct CreateListingView: View {
     @State private var showDescription = false
     /// The pick a step had before it was reopened, so it still shows which one you had.
     @State private var reopenedPick: String?
+    @State private var categoryStash: (group: String, piece: String)?
 
     private enum ListingField: Hashable {
         case photos, title, category, brand, condition, size
@@ -696,11 +697,13 @@ struct CreateListingView: View {
                 if selectedGenderID.isEmpty {
                     categoryGrid(columns: 3, items: sellGenders.map { ("gender-\($0.id)", $0.name) }) { key in
                         selectedGenderID = String(key.dropFirst("gender-".count))
+                        restoreStashIfSamePick(key)
                     }
                 } else if selectedGroup == nil {
                     categoryGrid(columns: 2, items: sellGroups(for: selectedGenderID).map { ("group-\($0.id)", $0.name) }) { key in
                         selectedGroupID = String(key.dropFirst("group-".count))
                         selectedCategoryID = ""
+                        restoreStashIfSamePick(key)
                     }
                 } else if let group = selectedGroup, selectedPiece == nil {
                     let pieces = group.pieces + [SellCategory(id: "other", name: "Other")]
@@ -710,13 +713,10 @@ struct CreateListingView: View {
                 }
             }
             .padding(.top, selectedGenderID.isEmpty ? 0 : 12)
+            // Steps swap without animating the layout (sliding sections below ran over the
+            // tiles); each new set of tiles fades in on its own instead.
+            .modifier(FadeInOnAppear())
             .id(categoryStep)
-            // Old tiles leave fast; new ones fade in once the layout below has settled,
-            // so the two never sit on top of each other.
-            .transition(.asymmetric(
-                insertion: .opacity.animation(.easeOut(duration: 0.2).delay(0.16)),
-                removal: .opacity.animation(.easeOut(duration: 0.08))
-            ))
 
             if !selectedGenderID.isEmpty, selectedPiece == nil {
                 hint("Tap a pick above to change it")
@@ -741,7 +741,7 @@ struct CreateListingView: View {
     private func categoryCrumb(_ label: String, id: String, action: @escaping () -> Void) -> some View {
         Button {
             Motion.haptic(.light)
-            withAnimation(Motion.snappy) { action() }
+            action()
         } label: {
             Text(label)
                 .font(Theme.syne(13.5, weight: .bold))
@@ -753,7 +753,6 @@ struct CreateListingView: View {
                 .contentShape(Capsule())
         }
         .buttonStyle(BouncyButtonStyle(pressedScale: 0.95))
-        .transition(.opacity.combined(with: .scale(scale: 0.85, anchor: .leading)))
         .accessibilityLabel(label)
         .accessibilityHint("Change this pick")
     }
@@ -766,8 +765,9 @@ struct CreateListingView: View {
                 let wasPicked = reopenedPick == item.key
                 Button {
                     Motion.haptic(.light)
+                    onPick(item.key)
                     reopenedPick = nil
-                    withAnimation(Motion.snappy) { onPick(item.key) }
+                    categoryStash = nil
                 } label: {
                     HStack(spacing: 6) {
                         Text(item.name)
@@ -795,7 +795,17 @@ struct CreateListingView: View {
     }
 
     /// 0 = back to who it's for, 1 = back to the group, 2 = back to the piece.
+    /// Going back to a step and tapping the same pick again keeps what was picked after it.
+    private func restoreStashIfSamePick(_ key: String) {
+        guard let stash = categoryStash, key == reopenedPick else { return }
+        if key.hasPrefix("gender-") { selectedGroupID = stash.group }
+        selectedCategoryID = stash.piece
+        if selectedGroup == nil { selectedGroupID = ""; selectedCategoryID = "" }
+        else if selectedPiece == nil { selectedCategoryID = "" }
+    }
+
     private func reopenCategory(at step: Int) {
+        categoryStash = (selectedGroupID, selectedCategoryID)
         switch step {
         case 0: reopenedPick = "gender-\(selectedGenderID)"
         case 1: reopenedPick = "group-\(selectedGroupID)"
@@ -1728,5 +1738,19 @@ private struct ImageDocumentPicker: UIViewControllerRepresentable {
             parent.onImages(images)
             parent.dismiss()
         }
+    }
+}
+
+/// Fades a view in when it appears (used when the category step swaps its tiles).
+private struct FadeInOnAppear: ViewModifier {
+    @State private var shown = false
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(shown ? 1 : 0)
+            .offset(y: shown ? 0 : 6)
+            .onAppear {
+                withAnimation(.easeOut(duration: 0.22)) { shown = true }
+            }
     }
 }
