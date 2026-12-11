@@ -377,6 +377,7 @@ struct CreateListingView: View {
     @State private var scanMissing: Set<ListingField> = []
     @State private var showAllFields = false
     @State private var showDescription = false
+    @Namespace private var categoryNamespace
 
     private enum ListingField: Hashable {
         case photos, title, category, brand, condition, size
@@ -666,74 +667,114 @@ struct CreateListingView: View {
         }
     }
 
-    /// Men / Women / Unisex, then the group as chips, then the exact piece once a group is picked.
+    /// One step at a time: who it's for, then the group, then the exact piece. Each pick slides
+    /// up into the row of picks; tapping a pick there reopens that step.
     private var categorySection: some View {
         VStack(alignment: .leading, spacing: 0) {
             sectionLabel("what is it")
 
-            HStack(spacing: 4) {
-                ForEach(sellGenders) { gender in
-                    let selected = selectedGenderID == gender.id
-                    Button {
-                        Motion.haptic(.light)
-                        withAnimation(Motion.snappy) { pickGender(gender.id) }
-                    } label: {
-                        Text(gender.name)
-                            .font(Theme.syne(13, weight: .bold))
-                            .foregroundStyle(selected ? campusTheme.background : campusTheme.textMuted)
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 34)
-                            .background(Capsule().fill(selected ? campusTheme.textPrimary : Color.clear))
-                            .contentShape(Capsule())
-                    }
-                    .buttonStyle(BouncyButtonStyle(pressedScale: 0.96))
-                    .accessibilityAddTraits(selected ? .isSelected : [])
-                }
-            }
-            .padding(4)
-            .background(Capsule().fill(campusTheme.glass))
-            .overlay(Capsule().stroke(campusTheme.border, lineWidth: 1))
-
-            FlowChips(spacing: 8) {
-                ForEach(sellGroups(for: selectedGenderID)) { group in
-                    chip(group.name, selected: selectedGroupID == group.id) { pickGroup(group.id) }
-                }
-            }
-            .padding(.top, 12)
-
-            if let group = selectedGroup {
-                FlowChips(spacing: 6) {
-                    ForEach(group.pieces + [SellCategory(id: "other", name: "Other")]) { piece in
-                        chip(piece.name, selected: selectedCategoryID == piece.id, small: true) {
-                            selectedCategoryID = piece.id
+            if !selectedGenderID.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        if let gender = selectedGender {
+                            categoryCrumb(gender.name, id: "gender-\(gender.id)") { reopenCategory(at: 0) }
+                        }
+                        if let group = selectedGroup {
+                            crumbArrow
+                            categoryCrumb(group.name, id: "group-\(group.id)") { reopenCategory(at: 1) }
+                        }
+                        if let piece = selectedPiece {
+                            crumbArrow
+                            categoryCrumb(piece.name, id: "piece-\(piece.id)") { reopenCategory(at: 2) }
                         }
                     }
                 }
-                .padding(.top, 12)
-                .transition(.opacity.combined(with: .move(edge: .top)))
             }
 
-            if selectedGenderID.isEmpty, !selectedGroupID.isEmpty {
-                hint("Pick men, women or unisex too")
+            Group {
+                if selectedGenderID.isEmpty {
+                    categoryGrid(columns: 3, items: sellGenders.map { ("gender-\($0.id)", $0.name) }) { key in
+                        selectedGenderID = String(key.dropFirst("gender-".count))
+                    }
+                } else if selectedGroup == nil {
+                    categoryGrid(columns: 2, items: sellGroups(for: selectedGenderID).map { ("group-\($0.id)", $0.name) }) { key in
+                        selectedGroupID = String(key.dropFirst("group-".count))
+                        selectedCategoryID = ""
+                    }
+                } else if let group = selectedGroup, selectedPiece == nil {
+                    let pieces = group.pieces + [SellCategory(id: "other", name: "Other")]
+                    categoryGrid(columns: 2, items: pieces.map { ("piece-\($0.id)", $0.name) }) { key in
+                        selectedCategoryID = String(key.dropFirst("piece-".count))
+                    }
+                }
+            }
+            .padding(.top, selectedGenderID.isEmpty ? 0 : 12)
+            .transition(.opacity.combined(with: .offset(y: 10)))
+
+            if !selectedGenderID.isEmpty, selectedPiece == nil {
+                hint("Tap a pick above to change it")
             }
         }
     }
 
-    private func pickGender(_ id: String) {
-        selectedGenderID = id
-        // Women's has groups men's doesn't (dresses), and the pieces differ a little.
-        if selectedGroup == nil {
-            selectedGroupID = ""
-            selectedCategoryID = ""
-        } else if selectedPiece == nil {
-            selectedCategoryID = ""
+    private var crumbArrow: some View {
+        Image(systemName: "chevron.right")
+            .font(.system(size: 10, weight: .bold))
+            .foregroundStyle(campusTheme.textMuted)
+            .transition(.opacity)
+    }
+
+    /// A finished pick: solid pill. Tapping it goes back to that step.
+    private func categoryCrumb(_ label: String, id: String, action: @escaping () -> Void) -> some View {
+        Button {
+            Motion.haptic(.light)
+            withAnimation(Motion.snappy) { action() }
+        } label: {
+            Text(label)
+                .font(Theme.syne(13.5, weight: .bold))
+                .foregroundStyle(campusTheme.background)
+                .lineLimit(1)
+                .padding(.horizontal, 15)
+                .frame(height: 38)
+                .background(Capsule().fill(campusTheme.textPrimary).matchedGeometryEffect(id: id, in: categoryNamespace))
+                .contentShape(Capsule())
+        }
+        .buttonStyle(BouncyButtonStyle(pressedScale: 0.95))
+        .accessibilityLabel(label)
+        .accessibilityHint("Change this pick")
+    }
+
+    /// The choices for the current step as even glass tiles, easier to scan than a wrapped cloud.
+    private func categoryGrid(columns: Int, items: [(key: String, name: String)], onPick: @escaping (String) -> Void) -> some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: columns), spacing: 8) {
+            ForEach(items, id: \.key) { item in
+                let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+                Button {
+                    Motion.haptic(.light)
+                    withAnimation(Motion.snappy) { onPick(item.key) }
+                } label: {
+                    Text(item.name)
+                        .font(Theme.syne(14, weight: .semibold))
+                        .foregroundStyle(campusTheme.textPrimary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                        .padding(.horizontal, 12)
+                        .frame(maxWidth: .infinity, alignment: columns == 3 ? .center : .leading)
+                        .frame(height: 48)
+                        .background(shape.fill(campusTheme.glass).matchedGeometryEffect(id: item.key, in: categoryNamespace))
+                        .overlay(shape.stroke(campusTheme.textPrimary.opacity(0.14), lineWidth: 1))
+                        .contentShape(shape)
+                }
+                .buttonStyle(BouncyButtonStyle(pressedScale: 0.96))
+            }
         }
     }
 
-    private func pickGroup(_ id: String) {
-        guard selectedGroupID != id else { return }
-        selectedGroupID = id
-        selectedCategoryID = ""
+    /// 0 = back to who it's for, 1 = back to the group, 2 = back to the piece.
+    private func reopenCategory(at step: Int) {
+        if step <= 2 { selectedCategoryID = "" }
+        if step <= 1 { selectedGroupID = "" }
+        if step == 0 { selectedGenderID = "" }
     }
 
     /// Sizes follow the category: pick Shoes and this turns into US shoe sizes.
