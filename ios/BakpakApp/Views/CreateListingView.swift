@@ -380,6 +380,8 @@ struct CreateListingView: View {
     /// The pick a step had before it was reopened, so it still shows which one you had.
     @State private var reopenedPick: String?
     @State private var categoryStash: (group: String, piece: String)?
+    /// Size / condition / brand sections the seller tapped open again after picking.
+    @State private var reopenedSections: Set<String> = []
 
     private enum ListingField: Hashable {
         case photos, title, category, brand, condition, size
@@ -430,7 +432,40 @@ struct CreateListingView: View {
     }
 
     private func pickSize(_ id: String) {
-        selectedSizeID = selectedSizeID == id ? "" : id
+        selectedSizeID = id
+        reopenedSections.remove("size")
+    }
+
+    /// A finished pick shown on its own. Tapping it brings the other options back.
+    private func pickedPill(_ label: String, detail: String? = nil, section: String) -> some View {
+        Button {
+            Motion.haptic(.light)
+            reopenedSections.insert(section)
+        } label: {
+            HStack(spacing: 6) {
+                Text(label)
+                    .font(Theme.syne(13.5, weight: .bold))
+                    .lineLimit(1)
+                if let detail {
+                    Text(detail)
+                        .font(Theme.syne(12, weight: .medium))
+                        .opacity(0.6)
+                        .lineLimit(1)
+                }
+            }
+            .foregroundStyle(campusTheme.background)
+            .padding(.horizontal, 15)
+            .frame(height: 38)
+            .background(Capsule().fill(campusTheme.textPrimary))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(BouncyButtonStyle(pressedScale: 0.95))
+        .accessibilityHint("Change this pick")
+    }
+
+    /// Whether a section shows just its pick (true) or all of its options.
+    private func isCollapsed(_ section: String, picked: Bool) -> Bool {
+        picked && !reopenedSections.contains(section)
     }
 
     // MARK: Glass building blocks
@@ -467,7 +502,7 @@ struct CreateListingView: View {
     private func chip(_ label: String, icon: String? = nil, selected: Bool, small: Bool = false, action: @escaping () -> Void) -> some View {
         Button {
             Motion.haptic(.light)
-            withAnimation(Motion.snappy) { action() }
+            action()
         } label: {
             HStack(spacing: 5) {
                 if let icon {
@@ -495,7 +530,7 @@ struct CreateListingView: View {
         let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
         return Button {
             Motion.haptic(.light)
-            withAnimation(Motion.snappy) { pickSize(size.id) }
+            pickSize(size.id)
         } label: {
             Text(size.name)
                 .font(Theme.syne(14, weight: .bold))
@@ -819,7 +854,6 @@ struct CreateListingView: View {
     /// Sizes follow the category: pick Shoes and this turns into US shoe sizes.
     private var sizeSection: some View {
         let options = sizeOptions
-        let other = options.first { $0.id == "other" }
         return VStack(alignment: .leading, spacing: 0) {
             sectionLabel("size", detail: selectedGroupID.isEmpty ? nil : sizeChart.caption)
 
@@ -832,6 +866,12 @@ struct CreateListingView: View {
                     .frame(height: 50)
                     .background(Capsule().fill(campusTheme.glass))
                     .overlay(Capsule().stroke(campusTheme.textPrimary.opacity(0.14), style: StrokeStyle(lineWidth: 1, dash: [5])))
+            } else if let size = selectedSize, isCollapsed("size", picked: true) {
+                pickedPill(size.name, detail: size.id == "other" ? nil : size.desc, section: "size")
+                    .modifier(FadeInOnAppear())
+                if size.id == "other" {
+                    hint(size.desc)
+                }
             } else if sizeChart.usesGrid {
                 // Other sits in the grid as the last tile so the rows stay even.
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 5), spacing: 6) {
@@ -839,18 +879,14 @@ struct CreateListingView: View {
                         sizeCell(size)
                     }
                 }
-                if let other, selectedSizeID == other.id {
-                    hint(other.desc)
-                }
+                .modifier(FadeInOnAppear())
             } else {
                 FlowChips(spacing: 8) {
                     ForEach(options) { size in
                         chip(size.name, selected: selectedSizeID == size.id) { pickSize(size.id) }
                     }
                 }
-                if let size = selectedSize {
-                    hint(size.desc)
-                }
+                .modifier(FadeInOnAppear())
             }
         }
     }
@@ -858,15 +894,20 @@ struct CreateListingView: View {
     private var conditionSection: some View {
         VStack(alignment: .leading, spacing: 0) {
             sectionLabel("condition")
-            FlowChips(spacing: 8) {
-                ForEach(sellConditions) { cond in
-                    chip(cond.name, selected: selectedConditionID == cond.id) {
-                        selectedConditionID = selectedConditionID == cond.id ? "" : cond.id
+            if let cond = selectedCondition, isCollapsed("condition", picked: true) {
+                pickedPill(cond.name, section: "condition")
+                    .modifier(FadeInOnAppear())
+                hint(cond.desc)
+            } else {
+                FlowChips(spacing: 8) {
+                    ForEach(sellConditions) { cond in
+                        chip(cond.name, selected: selectedConditionID == cond.id) {
+                            selectedConditionID = cond.id
+                            reopenedSections.remove("condition")
+                        }
                     }
                 }
-            }
-            if let cond = selectedCondition {
-                hint(cond.desc)
+                .modifier(FadeInOnAppear())
             }
         }
     }
@@ -892,15 +933,22 @@ struct CreateListingView: View {
     private var brandSection: some View {
         VStack(alignment: .leading, spacing: 0) {
             sectionLabel("brand")
-            FlowChips(spacing: 8) {
-                ForEach(quickBrands, id: \.self) { brand in
-                    chip(brand, selected: selectedBrand == brand) {
-                        selectedBrand = selectedBrand == brand ? "" : brand
+            if isCollapsed("brand", picked: !selectedBrand.isEmpty) {
+                pickedPill(selectedBrand, section: "brand")
+                    .modifier(FadeInOnAppear())
+            } else {
+                FlowChips(spacing: 8) {
+                    ForEach(quickBrands, id: \.self) { brand in
+                        chip(brand, selected: selectedBrand == brand) {
+                            selectedBrand = brand
+                            reopenedSections.remove("brand")
+                        }
+                    }
+                    chip("More brands", icon: "magnifyingglass", selected: false) {
+                        showBrandSheet = true
                     }
                 }
-                chip("More brands", icon: "magnifyingglass", selected: false) {
-                    showBrandSheet = true
-                }
+                .modifier(FadeInOnAppear())
             }
         }
     }
@@ -1050,6 +1098,7 @@ struct CreateListingView: View {
                   !SellListingLookups.sizeOptions(for: newChart).contains(where: { $0.id == selectedSizeID }) else { return }
             selectedSizeID = SellListingLookups.sizeID(from: prefill?.rawSize, chart: newChart)
         }
+        .onChange(of: selectedBrand) { _ in reopenedSections.remove("brand") }
         .sheet(isPresented: $showBrandSheet) {
             BrandPickerSheet(selectedBrand: $selectedBrand)
                 .environment(\.campusTheme, campusTheme)
@@ -1393,6 +1442,7 @@ struct CreateListingView: View {
             selectedSizeID = ""
             photos = []
             showBrandSheet = false
+            reopenedSections = []
             postError = nil
             Motion.haptic(.medium)
             await dismissPostingCover()
