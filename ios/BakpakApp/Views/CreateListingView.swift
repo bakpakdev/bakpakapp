@@ -268,51 +268,25 @@ private struct PhotoUploadBox: View {
 
     var body: some View {
         Button(action: onTap) {
-            ZStack(alignment: .topLeading) {
-                RoundedRectangle(cornerRadius: 16)
-                    .fill(campusTheme.elevatedSurface)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 16)
-                            .strokeBorder(
-                                style: StrokeStyle(lineWidth: 2, dash: [6])
-                            )
-                            .foregroundStyle(campusTheme.primary.opacity(0.35))
-                    )
-
-                VStack(spacing: 6) {
-                    ZStack {
-                        Circle()
-                            .fill(campusTheme.surface)
-                            .frame(width: 48, height: 48)
-                            .overlay(
-                                Circle()
-                                    .stroke(campusTheme.primary.opacity(0.28), lineWidth: 1.5)
-                            )
-                            .shadow(color: .black.opacity(campusTheme.isDark ? 0.25 : 0.08), radius: 4, y: 2)
-                        Image(systemName: "camera.fill")
-                            .foregroundStyle(campusTheme.tint)
-                            .font(.system(size: 18, weight: .semibold))
-                    }
-                    Text("Add Photo")
-                        .font(Theme.syne(11, weight: .semibold))
-                        .foregroundStyle(campusTheme.textPrimary)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-                if isPrimary {
-                    Text("Cover")
-                        .font(Theme.syne(10, weight: .bold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 3)
-                        .background(Color.black)
-                        .clipShape(Capsule())
-                        .padding(8)
-                }
+            let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+            VStack(spacing: 4) {
+                Image(systemName: isPrimary ? "camera.fill" : "plus")
+                    .font(.system(size: 16, weight: .semibold))
+                Text(isPrimary ? "Add photo" : "Add")
+                    .font(Theme.syne(11, weight: .bold))
             }
+            .foregroundStyle(campusTheme.textPrimary)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(shape.fill(campusTheme.glass))
+            .overlay(
+                shape.strokeBorder(style: StrokeStyle(lineWidth: 1.2, dash: [5]))
+                    .foregroundStyle(campusTheme.textPrimary.opacity(0.32))
+            )
+            .contentShape(shape)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(BouncyButtonStyle(pressedScale: 0.95))
         .aspectRatio(1, contentMode: .fit)
+        .accessibilityLabel("Add photo")
     }
 }
 
@@ -328,16 +302,17 @@ private struct PhotoPreviewView: View {
                 .scaledToFill()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .clipped()
-                .clipShape(RoundedRectangle(cornerRadius: 16))
+                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
 
             if isPrimary {
-                Text("Cover")
-                    .font(Theme.syne(10, weight: .bold))
+                Text("cover")
+                    .font(Theme.syne(9.5, weight: .bold))
                     .foregroundStyle(.white)
                     .padding(.horizontal, 7)
                     .padding(.vertical, 3)
-                    .background(Color.black)
-                    .clipShape(Capsule())
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .background(Capsule().fill(Color.black.opacity(0.35)))
+                    .overlay(Capsule().stroke(Color.white.opacity(0.22), lineWidth: 1))
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     .padding(8)
             }
@@ -345,15 +320,17 @@ private struct PhotoPreviewView: View {
             Button(action: onRemove) {
                 ZStack {
                     Circle()
-                        .fill(Color.black.opacity(0.7))
-                        .frame(width: 24, height: 24)
+                        .fill(Color.black.opacity(0.55))
+                        .frame(width: 22, height: 22)
+                        .overlay(Circle().stroke(Color.white.opacity(0.22), lineWidth: 1))
                     Image(systemName: "xmark")
                         .font(.system(size: 10, weight: .bold))
                         .foregroundStyle(.white)
                 }
             }
             .buttonStyle(.plain)
-            .padding(8)
+            .padding(5)
+            .accessibilityLabel("Remove photo")
         }
         .aspectRatio(1, contentMode: .fit)
     }
@@ -382,10 +359,7 @@ struct CreateListingView: View {
     @State private var selectedConditionID = ""
     @State private var selectedSizeID = ""
 
-    @State private var showCategorySheet = false
     @State private var showBrandSheet = false
-    @State private var showConditionPicker = false
-    @State private var showSizePicker = false
 
     @State private var showPhotoSourceMenu = false
     @State private var showCameraPicker = false
@@ -403,6 +377,11 @@ struct CreateListingView: View {
     @State private var scanMissing: Set<ListingField> = []
     @State private var showAllFields = false
     @State private var showDescription = false
+    /// The pick a step had before it was reopened, so it still shows which one you had.
+    @State private var reopenedPick: String?
+    @State private var categoryStash: (group: String, piece: String)?
+    /// Size / condition / brand sections the seller tapped open again after picking.
+    @State private var reopenedSections: Set<String> = []
 
     private enum ListingField: Hashable {
         case photos, title, category, brand, condition, size
@@ -452,94 +431,121 @@ struct CreateListingView: View {
         sizeOptions.first { $0.id == selectedSizeID }
     }
 
-    private var selectedSizeLabel: String? {
-        guard let size = selectedSize else { return nil }
-        switch sizeChart {
-        case .shoesMen, .shoesWomen:
-            return size.id == "other" ? size.name : "\(size.name) (\(size.desc))"
-        default:
-            return size.name
-        }
-    }
-
     private func pickSize(_ id: String) {
         selectedSizeID = id
-        withAnimation { showSizePicker = false }
+        reopenedSections.remove("size")
     }
 
-    /// Size choices for the current category: a list for letter sizes, a grid for numbers.
-    private var sizeOptionsPanel: some View {
-        let options = sizeOptions
-        let numbered = options.filter { $0.id != "other" }
-        let other = options.first { $0.id == "other" }
-        return VStack(alignment: .leading, spacing: 0) {
-            Text(selectedGroupID.isEmpty ? "Pick a category first for its sizes" : sizeChart.caption)
-                .font(Theme.syne(12, weight: .semibold))
-                .foregroundStyle(campusTheme.textMuted)
-                .padding(.horizontal, 14)
-                .padding(.top, 12)
-                .padding(.bottom, 8)
-
-            if sizeChart.usesGrid {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), spacing: 8) {
-                    ForEach(numbered) { size in
-                        Button { pickSize(size.id) } label: {
-                            Text(size.name)
-                                .font(Theme.syne(14, weight: .semibold))
-                                .foregroundStyle(selectedSizeID == size.id ? Color.white : campusTheme.textPrimary)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 10)
-                                .background(selectedSizeID == size.id ? campusTheme.primary : campusTheme.elevatedSurface)
-                                .clipShape(RoundedRectangle(cornerRadius: 10))
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(.horizontal, 14)
-                .padding(.bottom, other == nil ? 12 : 4)
-                if let other {
-                    Divider().padding(.horizontal, 14).padding(.top, 8)
-                    sizeRow(other, showsDivider: false)
-                }
-            } else {
-                ForEach(options) { size in
-                    sizeRow(size, showsDivider: size.id != options.last?.id)
+    /// A finished pick shown on its own. Tapping it brings the other options back.
+    private func pickedPill(_ label: String, detail: String? = nil, section: String) -> some View {
+        Button {
+            Motion.haptic(.light)
+            reopenedSections.insert(section)
+        } label: {
+            HStack(spacing: 6) {
+                Text(label)
+                    .font(Theme.syne(13.5, weight: .bold))
+                    .lineLimit(1)
+                if let detail {
+                    Text(detail)
+                        .font(Theme.syne(12, weight: .medium))
+                        .opacity(0.6)
+                        .lineLimit(1)
                 }
             }
+            .foregroundStyle(campusTheme.background)
+            .padding(.horizontal, 15)
+            .frame(height: 38)
+            .background(Capsule().fill(campusTheme.textPrimary))
+            .contentShape(Capsule())
         }
-        .background(campusTheme.surface)
-        .clipShape(RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).stroke(campusTheme.border, lineWidth: 1))
-        .shadow(color: .black.opacity(0.06), radius: 8, y: 4)
+        .buttonStyle(BouncyButtonStyle(pressedScale: 0.95))
+        .accessibilityHint("Change this pick")
     }
 
-    @ViewBuilder
-    private func sizeRow(_ size: ListingSizeOption, showsDivider: Bool) -> some View {
-        Button { pickSize(size.id) } label: {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(size.name)
-                        .font(Theme.syne(15, weight: .medium))
-                        .foregroundStyle(campusTheme.textPrimary)
-                    Text(size.desc)
-                        .font(Theme.syne(12))
-                        .foregroundStyle(campusTheme.textMuted)
-                }
-                Spacer()
-                if selectedSizeID == size.id {
-                    Circle()
-                        .fill(campusTheme.primary)
-                        .frame(width: 8, height: 8)
-                }
+    /// Whether a section shows just its pick (true) or all of its options.
+    private func isCollapsed(_ section: String, picked: Bool) -> Bool {
+        picked && !reopenedSections.contains(section)
+    }
+
+    // MARK: Glass building blocks
+
+    /// Small uppercase label above each section, e.g. "SIZE · US men's shoe sizes".
+    private func sectionLabel(_ title: String, detail: String? = nil, top: CGFloat = 24) -> some View {
+        HStack(spacing: 6) {
+            Text(title.uppercased())
+                .font(Theme.syne(11.5, weight: .bold))
+                .tracking(1.3)
+            if let detail {
+                Text("· \(detail)")
+                    .font(Theme.syne(11.5, weight: .medium))
+                    .lineLimit(1)
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
-            .background(selectedSizeID == size.id ? campusTheme.elevatedSurface : campusTheme.surface)
         }
-        .buttonStyle(.plain)
-        if showsDivider {
-            Divider().padding(.horizontal, 14)
+        .foregroundStyle(campusTheme.textMuted)
+        .padding(.leading, 4)
+        .padding(.top, top)
+        .padding(.bottom, 10)
+        .accessibilityAddTraits(.isHeader)
+    }
+
+    private func hint(_ text: String) -> some View {
+        Text(text)
+            .font(Theme.syne(12, weight: .medium))
+            .foregroundStyle(campusTheme.textMuted)
+            .padding(.leading, 4)
+            .padding(.top, 8)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    /// Pill chip: solid when picked, see-through glass when not.
+    private func chip(_ label: String, icon: String? = nil, selected: Bool, small: Bool = false, action: @escaping () -> Void) -> some View {
+        Button {
+            Motion.haptic(.light)
+            action()
+        } label: {
+            HStack(spacing: 5) {
+                if let icon {
+                    Image(systemName: icon)
+                        .font(.system(size: small ? 11 : 12, weight: .semibold))
+                }
+                Text(label)
+                    .font(Theme.syne(small ? 12.5 : 13.5, weight: .semibold))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(selected ? campusTheme.background : campusTheme.textPrimary)
+            .padding(.horizontal, small ? 13 : 15)
+            .frame(height: small ? 32 : 38)
+            .background(Capsule().fill(selected ? campusTheme.textPrimary : campusTheme.glass))
+            .overlay(Capsule().stroke(campusTheme.textPrimary.opacity(selected ? 0 : 0.16), lineWidth: 1))
+            .contentShape(Capsule())
         }
+        .buttonStyle(BouncyButtonStyle(pressedScale: 0.95))
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    /// Square-ish cell for number-heavy size charts (shoe, waist and dress sizes).
+    private func sizeCell(_ size: ListingSizeOption) -> some View {
+        let selected = selectedSizeID == size.id
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        return Button {
+            Motion.haptic(.light)
+            pickSize(size.id)
+        } label: {
+            Text(size.name)
+                .font(Theme.syne(14, weight: .bold))
+                .foregroundStyle(selected ? campusTheme.background : campusTheme.textPrimary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .frame(maxWidth: .infinity)
+                .frame(height: 42)
+                .background(shape.fill(selected ? campusTheme.textPrimary : campusTheme.glass))
+                .overlay(shape.stroke(campusTheme.textPrimary.opacity(selected ? 0 : 0.16), lineWidth: 1))
+                .contentShape(shape)
+        }
+        .buttonStyle(BouncyButtonStyle(pressedScale: 0.94))
+        .accessibilityLabel("\(size.name), \(size.desc)")
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private var isFormValid: Bool {
@@ -579,7 +585,7 @@ struct CreateListingView: View {
         VStack(spacing: 10) {
             if let postError {
                 Text(postError)
-                    .font(.footnote)
+                    .font(Theme.syne(12, weight: .medium))
                     .foregroundStyle(.red)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -590,516 +596,480 @@ struct CreateListingView: View {
                 HStack(spacing: 8) {
                     if isPosting {
                         ProgressView()
-                            .tint(.white)
+                            .tint(campusTheme.background)
                     }
-                    Text(isPosting ? "Posting…" : "Post")
-                        .font(Theme.syne(17, weight: .bold))
+                    Text(isPosting ? "Posting…" : (canPost ? "Post" : (missingForPost ?? "Post")))
+                        .font(Theme.syne(canPost || isPosting ? 17 : 14, weight: .bold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
                 }
-                .foregroundStyle(canPost ? Color.white : campusTheme.textMuted)
+                .foregroundStyle(canPost || isPosting ? campusTheme.background : campusTheme.textMuted)
+                .padding(.horizontal, 18)
                 .frame(maxWidth: .infinity)
-                .frame(height: 46)
-                .background(canPost ? campusTheme.primary : campusTheme.elevatedSurface)
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .stroke(canPost ? Color.clear : campusTheme.border, lineWidth: 1)
-                )
+                .frame(height: 54)
+                .background(Capsule().fill(canPost || isPosting ? campusTheme.textPrimary : campusTheme.glass))
+                .overlay(Capsule().stroke(campusTheme.textPrimary.opacity(canPost || isPosting ? 0 : 0.16), lineWidth: 1))
             }
             .buttonStyle(BouncyButtonStyle(pressedScale: 0.98))
             .disabled(!canPost)
-
-            if !isPosting, let missingForPost {
-                Text(missingForPost)
-                    .font(Theme.syne(12, weight: .medium))
-                    .foregroundStyle(campusTheme.textMuted)
-                    .frame(maxWidth: .infinity)
-                    .multilineTextAlignment(.center)
-            }
+            .accessibilityHint(canPost ? "" : (missingForPost ?? ""))
         }
     }
 
-    var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 12) {
+    // MARK: Sections
+
+    private var header: some View {
+        ZStack {
+            if prefill != nil {
+                SellStepProgress(step: 3, detail: "price & post")
+                    .padding(.leading, onPosted != nil ? 56 : 0)
+            } else {
+                Text("new listing")
+                    .font(Theme.syne(18, weight: .bold))
+                    .foregroundStyle(campusTheme.textPrimary)
+                    .accessibilityAddTraits(.isHeader)
+            }
+            HStack {
                 if onPosted != nil {
                     Button {
                         onPosted?()
                     } label: {
                         Image(systemName: "chevron.left")
-                            .font(.system(size: 18, weight: .semibold))
+                            .font(.system(size: 16, weight: .semibold))
                             .foregroundStyle(campusTheme.textPrimary)
-                            .frame(width: 36, height: 44)
-                            .contentShape(Rectangle())
+                            .frame(width: 44, height: 44)
+                            .background(Circle().fill(campusTheme.glass))
+                            .overlay(Circle().stroke(campusTheme.border, lineWidth: 1))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(BouncyButtonStyle(pressedScale: 0.92))
                     .accessibilityLabel("Back to scan")
                 }
-                if prefill != nil {
-                    SellStepProgress(step: 3, detail: "price & post")
-                } else {
-                    Text("Add your listing")
-                        .font(Theme.syne(17, weight: .bold))
-                        .foregroundStyle(campusTheme.textPrimary)
-                        .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
+                Spacer(minLength: 0)
+            }
+        }
+        .frame(minHeight: 44)
+        .padding(.horizontal, 18)
+        .padding(.top, 6)
+        .padding(.bottom, 4)
+    }
+
+    private var photosSection: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            sectionLabel("photos", detail: "\(photos.count)/5 · first one is the cover", top: 6)
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), spacing: 8) {
+                ForEach(Array(photos.enumerated()), id: \.element.id) { idx, photo in
+                    PhotoPreviewView(
+                        photo: photo,
+                        isPrimary: idx == 0,
+                        onRemove: { removePhoto(id: photo.id) }
+                    )
+                }
+                if photos.count < 5 {
+                    PhotoUploadBox(isPrimary: photos.isEmpty) {
+                        showPhotoSourceMenu = true
+                    }
+                    .popover(
+                        isPresented: $showPhotoSourceMenu,
+                        attachmentAnchor: .rect(.bounds),
+                        arrowEdge: .leading
+                    ) {
+                        Group {
+                            if #available(iOS 16.4, *) {
+                                photoSourceMenu
+                                    .presentationCompactAdaptation(.popover)
+                            } else {
+                                photoSourceMenu
+                            }
+                        }
+                    }
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
-            .background(campusTheme.surface)
-            .overlay(alignment: .bottom) { Divider() }
+        }
+    }
 
-            ScrollView {
+    private var titleSection: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            sectionLabel("title", detail: title.isEmpty ? nil : "\(title.count)/80")
+            TextField("e.g., Vintage oversized hoodie", text: $title)
+                .font(Theme.syne(15, weight: .semibold))
+                .foregroundStyle(campusTheme.textPrimary)
+                .tint(campusTheme.textPrimary)
+                .onChange(of: title) { newVal in
+                    if newVal.count > 80 { title = String(newVal.prefix(80)) }
+                }
+                .padding(.horizontal, 18)
+                .frame(height: 50)
+                .background(Capsule().fill(campusTheme.glass))
+                .overlay(Capsule().stroke(campusTheme.border, lineWidth: 1))
+        }
+    }
+
+    /// One step at a time: who it's for, then the group, then the exact piece. Each pick slides
+    /// up into the row of picks; tapping a pick there reopens that step.
+    private var categorySection: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            sectionLabel("what is it")
+
+            if !selectedGenderID.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        if let gender = selectedGender {
+                            categoryCrumb(gender.name, id: "gender-\(gender.id)") { reopenCategory(at: 0) }
+                        }
+                        if let group = selectedGroup {
+                            crumbArrow
+                            categoryCrumb(group.name, id: "group-\(group.id)") { reopenCategory(at: 1) }
+                        }
+                        if let piece = selectedPiece {
+                            crumbArrow
+                            categoryCrumb(piece.name, id: "piece-\(piece.id)") { reopenCategory(at: 2) }
+                        }
+                    }
+                }
+            }
+
+            Group {
+                if selectedGenderID.isEmpty {
+                    categoryGrid(columns: 3, items: sellGenders.map { ("gender-\($0.id)", $0.name) }) { key in
+                        selectedGenderID = String(key.dropFirst("gender-".count))
+                        restoreStashIfSamePick(key)
+                    }
+                } else if selectedGroup == nil {
+                    categoryGrid(columns: 2, items: sellGroups(for: selectedGenderID).map { ("group-\($0.id)", $0.name) }) { key in
+                        selectedGroupID = String(key.dropFirst("group-".count))
+                        selectedCategoryID = ""
+                        restoreStashIfSamePick(key)
+                    }
+                } else if let group = selectedGroup, selectedPiece == nil {
+                    let pieces = group.pieces + [SellCategory(id: "other", name: "Other")]
+                    categoryGrid(columns: 2, items: pieces.map { ("piece-\($0.id)", $0.name) }) { key in
+                        selectedCategoryID = String(key.dropFirst("piece-".count))
+                    }
+                }
+            }
+            .padding(.top, selectedGenderID.isEmpty ? 0 : 12)
+            // Steps swap without animating the layout (sliding sections below ran over the
+            // tiles); each new set of tiles fades in on its own instead.
+            .modifier(FadeInOnAppear())
+            .id(categoryStep)
+
+            if !selectedGenderID.isEmpty, selectedPiece == nil {
+                hint("Tap a pick above to change it")
+            }
+        }
+    }
+
+    private var categoryStep: Int {
+        if selectedGenderID.isEmpty { return 0 }
+        if selectedGroup == nil { return 1 }
+        return selectedPiece == nil ? 2 : 3
+    }
+
+    private var crumbArrow: some View {
+        Image(systemName: "chevron.right")
+            .font(.system(size: 10, weight: .bold))
+            .foregroundStyle(campusTheme.textMuted)
+            .transition(.opacity)
+    }
+
+    /// A finished pick: solid pill. Tapping it goes back to that step.
+    private func categoryCrumb(_ label: String, id: String, action: @escaping () -> Void) -> some View {
+        Button {
+            Motion.haptic(.light)
+            action()
+        } label: {
+            Text(label)
+                .font(Theme.syne(13.5, weight: .bold))
+                .foregroundStyle(campusTheme.background)
+                .lineLimit(1)
+                .padding(.horizontal, 15)
+                .frame(height: 38)
+                .background(Capsule().fill(campusTheme.textPrimary))
+                .contentShape(Capsule())
+        }
+        .buttonStyle(BouncyButtonStyle(pressedScale: 0.95))
+        .accessibilityLabel(label)
+        .accessibilityHint("Change this pick")
+    }
+
+    /// The choices for the current step as even glass tiles, easier to scan than a wrapped cloud.
+    private func categoryGrid(columns: Int, items: [(key: String, name: String)], onPick: @escaping (String) -> Void) -> some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: columns), spacing: 8) {
+            ForEach(items, id: \.key) { item in
+                let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+                let wasPicked = reopenedPick == item.key
+                Button {
+                    Motion.haptic(.light)
+                    onPick(item.key)
+                    reopenedPick = nil
+                    categoryStash = nil
+                } label: {
+                    HStack(spacing: 6) {
+                        Text(item.name)
+                            .font(Theme.syne(14, weight: .semibold))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                        if wasPicked, columns != 3 {
+                            Spacer(minLength: 0)
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 11, weight: .bold))
+                        }
+                    }
+                    .foregroundStyle(campusTheme.textPrimary)
+                    .padding(.horizontal, 12)
+                    .frame(maxWidth: .infinity, alignment: columns == 3 ? .center : .leading)
+                    .frame(height: 48)
+                    .background(shape.fill(wasPicked ? campusTheme.glassStrong : campusTheme.glass))
+                    .overlay(shape.stroke(campusTheme.textPrimary.opacity(wasPicked ? 0.55 : 0.14), lineWidth: wasPicked ? 1.5 : 1))
+                    .contentShape(shape)
+                }
+                .accessibilityAddTraits(wasPicked ? .isSelected : [])
+                .buttonStyle(BouncyButtonStyle(pressedScale: 0.96))
+            }
+        }
+    }
+
+    /// 0 = back to who it's for, 1 = back to the group, 2 = back to the piece.
+    /// Going back to a step and tapping the same pick again keeps what was picked after it.
+    private func restoreStashIfSamePick(_ key: String) {
+        guard let stash = categoryStash, key == reopenedPick else { return }
+        if key.hasPrefix("gender-") { selectedGroupID = stash.group }
+        selectedCategoryID = stash.piece
+        if selectedGroup == nil { selectedGroupID = ""; selectedCategoryID = "" }
+        else if selectedPiece == nil { selectedCategoryID = "" }
+    }
+
+    private func reopenCategory(at step: Int) {
+        categoryStash = (selectedGroupID, selectedCategoryID)
+        switch step {
+        case 0: reopenedPick = "gender-\(selectedGenderID)"
+        case 1: reopenedPick = "group-\(selectedGroupID)"
+        default: reopenedPick = "piece-\(selectedCategoryID)"
+        }
+        if step <= 2 { selectedCategoryID = "" }
+        if step <= 1 { selectedGroupID = "" }
+        if step == 0 { selectedGenderID = "" }
+    }
+
+    /// Sizes follow the category: pick Shoes and this turns into US shoe sizes.
+    private var sizeSection: some View {
+        let options = sizeOptions
+        return VStack(alignment: .leading, spacing: 0) {
+            sectionLabel("size", detail: selectedGroupID.isEmpty ? nil : sizeChart.caption)
+
+            if selectedGroupID.isEmpty {
+                Text("Pick what it is first and its sizes show up here")
+                    .font(Theme.syne(13, weight: .medium))
+                    .foregroundStyle(campusTheme.textMuted)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 18)
+                    .frame(height: 50)
+                    .background(Capsule().fill(campusTheme.glass))
+                    .overlay(Capsule().stroke(campusTheme.textPrimary.opacity(0.14), style: StrokeStyle(lineWidth: 1, dash: [5])))
+            } else if let size = selectedSize, isCollapsed("size", picked: true) {
+                pickedPill(size.name, detail: size.id == "other" ? nil : size.desc, section: "size")
+                    .modifier(FadeInOnAppear())
+                if size.id == "other" {
+                    hint(size.desc)
+                }
+            } else if sizeChart.usesGrid {
+                // Other sits in the grid as the last tile so the rows stay even.
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 5), spacing: 6) {
+                    ForEach(options) { size in
+                        sizeCell(size)
+                    }
+                }
+                .modifier(FadeInOnAppear())
+            } else {
+                FlowChips(spacing: 8) {
+                    ForEach(options) { size in
+                        chip(size.name, selected: selectedSizeID == size.id) { pickSize(size.id) }
+                    }
+                }
+                .modifier(FadeInOnAppear())
+            }
+        }
+    }
+
+    private var conditionSection: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            sectionLabel("condition")
+            if let cond = selectedCondition, isCollapsed("condition", picked: true) {
+                pickedPill(cond.name, section: "condition")
+                    .modifier(FadeInOnAppear())
+                hint(cond.desc)
+            } else {
+                FlowChips(spacing: 8) {
+                    ForEach(sellConditions) { cond in
+                        chip(cond.name, selected: selectedConditionID == cond.id) {
+                            selectedConditionID = cond.id
+                            reopenedSections.remove("condition")
+                        }
+                    }
+                }
+                .modifier(FadeInOnAppear())
+            }
+        }
+    }
+
+    /// Brands people list most for this kind of piece; the rest are one tap away in the brand sheet.
+    private var quickBrands: [String] {
+        let base: [String]
+        switch selectedGroupID {
+        case "footwear":
+            base = ["Nike", "Jordan", "Adidas", "New Balance", "Converse", "Vans", "Dr. Martens", "UGG"]
+        case "accessories":
+            base = ["Coach", "Ray-Ban", "Carhartt", "Nike", "Thrift / Vintage"]
+        default:
+            base = ["Nike", "Adidas", "Levi’s", "Carhartt", "Lululemon", "Patagonia", "Zara", "Thrift / Vintage"]
+        }
+        let list = base
+        if !selectedBrand.isEmpty, !list.contains(selectedBrand) {
+            return [selectedBrand] + list
+        }
+        return list
+    }
+
+    private var brandSection: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            sectionLabel("brand")
+            if isCollapsed("brand", picked: !selectedBrand.isEmpty) {
+                pickedPill(selectedBrand, section: "brand")
+                    .modifier(FadeInOnAppear())
+            } else {
+                FlowChips(spacing: 8) {
+                    ForEach(quickBrands, id: \.self) { brand in
+                        chip(brand, selected: selectedBrand == brand) {
+                            selectedBrand = brand
+                            reopenedSections.remove("brand")
+                        }
+                    }
+                    chip("More brands", icon: "magnifyingglass", selected: false) {
+                        showBrandSheet = true
+                    }
+                }
+                .modifier(FadeInOnAppear())
+            }
+        }
+    }
+
+    private var priceSection: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            sectionLabel("price")
+            HStack(spacing: 4) {
+                Text("$")
+                    .font(Theme.syne(18, weight: .bold))
+                    .foregroundStyle(campusTheme.textPrimary)
+                MoneyCentsField(text: $price, fontSize: 18, textColor: campusTheme.textPrimary)
+                    .frame(height: 24)
+            }
+            .padding(.horizontal, 18)
+            .frame(height: 50)
+            .background(Capsule().fill(campusTheme.glass))
+            .overlay(Capsule().stroke(campusTheme.border, lineWidth: 1))
+
+            if let rangeLabel = SellListingLookups.priceRangeLabel(min: priceRangeMin, max: priceRangeMax) {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "chart.line.uptrend.xyaxis")
+                            .font(.system(size: 12, weight: .semibold))
+                        Text("Usually sells for \(rangeLabel)")
+                            .font(Theme.syne(13, weight: .semibold))
+                    }
+                    .foregroundStyle(campusTheme.textPrimary)
+
+                    Text("Pick a price in this range. You set the final amount.")
+                        .font(Theme.syne(11.5))
+                        .foregroundStyle(campusTheme.textMuted)
+
+                    HStack(spacing: 8) {
+                        if let min = priceRangeMin {
+                            priceQuickPickButton(title: "Low", value: min)
+                        }
+                        if let min = priceRangeMin, let max = priceRangeMax {
+                            priceQuickPickButton(title: "Mid", value: (min + max) / 2)
+                        }
+                        if let max = priceRangeMax {
+                            priceQuickPickButton(title: "High", value: max)
+                        }
+                    }
+                }
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(campusTheme.glass))
+                .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(campusTheme.border, lineWidth: 1))
+                .padding(.top, 10)
+            } else {
+                hint("Set a fair price for your item")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var descriptionSection: some View {
+        if showDescription || !description.isEmpty || !isScanReview {
+            VStack(alignment: .leading, spacing: 0) {
+                sectionLabel("description", detail: "optional")
+                ZStack(alignment: .topLeading) {
+                    if description.isEmpty {
+                        Text("Measurements, flaws, why you're selling...")
+                            .font(Theme.syne(15))
+                            .foregroundStyle(campusTheme.textMuted)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 14)
+                            .allowsHitTesting(false)
+                    }
+                    TextEditor(text: $description)
+                        .font(Theme.syne(15))
+                        .foregroundStyle(campusTheme.textPrimary)
+                        .tint(campusTheme.textPrimary)
+                        .frame(minHeight: 96)
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 6)
+                        .onChange(of: description) { newVal in
+                            if newVal.count > 500 { description = String(newVal.prefix(500)) }
+                        }
+                        .scrollContentBackground(.hidden)
+                }
+                .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(campusTheme.glass))
+                .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(campusTheme.border, lineWidth: 1))
+
+                if !description.isEmpty {
+                    hint("\(description.count)/500")
+                }
+            }
+        } else {
+            chip("Add a description", icon: "plus", selected: false, small: true) {
+                showDescription = true
+            }
+            .padding(.top, 24)
+        }
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            header
+
+            ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 0) {
-                    if showsField(.photos) {
-                    VStack(alignment: .leading, spacing: 10) {
-                        HStack(spacing: 6) {
-                            Image(systemName: "camera")
-                                .font(.system(size: 13))
-                            Text("Photos")
-                                .font(Theme.syne(13, weight: .bold))
-                            Text("(\(photos.count)/5)")
-                                .font(Theme.syne(13))
-                                .foregroundStyle(campusTheme.textMuted)
-                        }
-
-                        let columns = [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())]
-                        LazyVGrid(columns: columns, spacing: 10) {
-                            ForEach(Array(photos.enumerated()), id: \.element.id) { idx, photo in
-                                PhotoPreviewView(
-                                    photo: photo,
-                                    isPrimary: idx == 0,
-                                    onRemove: { removePhoto(id: photo.id) }
-                                )
-                            }
-                            if photos.count < 5 {
-                                PhotoUploadBox(isPrimary: photos.isEmpty) {
-                                    showPhotoSourceMenu = true
-                                }
-                                .popover(
-                                    isPresented: $showPhotoSourceMenu,
-                                    attachmentAnchor: .rect(.bounds),
-                                    arrowEdge: .leading
-                                ) {
-                                    Group {
-                                        if #available(iOS 16.4, *) {
-                                            photoSourceMenu
-                                                .presentationCompactAdaptation(.popover)
-                                        } else {
-                                            photoSourceMenu
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        Text("First photo will be your cover image")
-                            .font(Theme.syne(11))
-                            .foregroundStyle(campusTheme.textMuted)
-                            .padding(.leading, 4)
-                    }
-                    .padding(.bottom, 28)
-                    }
-
-                    if showsField(.title) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack(spacing: 6) {
-                            Image(systemName: "tag")
-                                .font(.system(size: 13))
-                            Text("Title")
-                                .font(Theme.syne(13, weight: .bold))
-                        }
-                        TextField("e.g., Vintage Oversized Hoodie", text: $title)
-                            .onChange(of: title) { newVal in
-                                if newVal.count > 80 { title = String(newVal.prefix(80)) }
-                            }
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 12)
-                            .background(campusTheme.elevatedSurface)
-                            .clipShape(RoundedRectangle(cornerRadius: 12))
-                            .overlay(RoundedRectangle(cornerRadius: 12).stroke(campusTheme.border, lineWidth: 1))
-
-                        Text("\(title.count)/80 characters")
-                            .font(Theme.syne(11))
-                            .foregroundStyle(campusTheme.textMuted)
-                            .padding(.leading, 4)
-                    }
-                    .padding(.bottom, 22)
-                    }
-
-                    if showsField(.category) {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text("Category")
-                            .font(Theme.syne(13, weight: .bold))
-
-                        HStack(spacing: 10) {
-                            if let categoryLabel {
-                                HStack(spacing: 8) {
-                                    Button {
-                                        showCategorySheet = true
-                                    } label: {
-                                        Text(categoryLabel)
-                                            .font(Theme.syne(14, weight: .semibold))
-                                            .foregroundStyle(campusTheme.textPrimary)
-                                            .lineLimit(1)
-                                    }
-                                    .buttonStyle(.plain)
-
-                                    Button {
-                                        withAnimation(Motion.snappy) {
-                                            selectedCategoryID = ""
-                                            selectedGroupID = ""
-                                            selectedGenderID = ""
-                                        }
-                                    } label: {
-                                        Image(systemName: "xmark")
-                                            .font(.system(size: 11, weight: .bold))
-                                            .foregroundStyle(campusTheme.textMuted)
-                                            .frame(width: 22, height: 22)
-                                            .background(campusTheme.elevatedSurface)
-                                            .clipShape(Circle())
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-                                .padding(.leading, 14)
-                                .padding(.trailing, 8)
-                                .padding(.vertical, 10)
-                                .background(campusTheme.surface)
-                                .clipShape(Capsule())
-                                .overlay(Capsule().stroke(campusTheme.primary.opacity(0.25), lineWidth: 1))
-                            }
-
-                            Button {
-                                showCategorySheet = true
-                            } label: {
-                                Image(systemName: "plus")
-                                    .font(.system(size: 16, weight: .semibold))
-                                    .foregroundStyle(campusTheme.tint)
-                                    .frame(width: 40, height: 40)
-                                    .background(campusTheme.surface)
-                                    .clipShape(Circle())
-                                    .overlay(Circle().stroke(campusTheme.primary.opacity(0.28), lineWidth: 1))
-                            }
-                            .buttonStyle(BouncyButtonStyle(pressedScale: 0.92))
-
-                            Spacer(minLength: 0)
-                        }
-
-                        Text(categoryLabel == nil
-                             ? "Tap + to add a clothing category"
-                             : "Tap to change category")
-                            .font(Theme.syne(11))
-                            .foregroundStyle(campusTheme.textMuted)
-                            .padding(.leading, 4)
-                    }
-                    .padding(.bottom, 22)
-                    }
-
-                    if showsField(.brand) {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text("Brand")
-                            .font(Theme.syne(13, weight: .bold))
-
-                        HStack(spacing: 10) {
-                            if !selectedBrand.isEmpty {
-                                HStack(spacing: 8) {
-                                    Button {
-                                        showBrandSheet = true
-                                    } label: {
-                                        Text(selectedBrand)
-                                            .font(Theme.syne(14, weight: .semibold))
-                                            .foregroundStyle(campusTheme.textPrimary)
-                                            .lineLimit(1)
-                                    }
-                                    .buttonStyle(.plain)
-
-                                    Button {
-                                        withAnimation(Motion.snappy) {
-                                            selectedBrand = ""
-                                        }
-                                    } label: {
-                                        Image(systemName: "xmark")
-                                            .font(.system(size: 11, weight: .bold))
-                                            .foregroundStyle(campusTheme.textMuted)
-                                            .frame(width: 22, height: 22)
-                                            .background(campusTheme.elevatedSurface)
-                                            .clipShape(Circle())
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-                                .padding(.leading, 14)
-                                .padding(.trailing, 8)
-                                .padding(.vertical, 10)
-                                .background(campusTheme.surface)
-                                .clipShape(Capsule())
-                                .overlay(Capsule().stroke(campusTheme.primary.opacity(0.25), lineWidth: 1))
-                            }
-
-                            Button {
-                                showBrandSheet = true
-                            } label: {
-                                Image(systemName: "plus")
-                                    .font(.system(size: 16, weight: .semibold))
-                                    .foregroundStyle(campusTheme.tint)
-                                    .frame(width: 40, height: 40)
-                                    .background(campusTheme.surface)
-                                    .clipShape(Circle())
-                                    .overlay(Circle().stroke(campusTheme.primary.opacity(0.28), lineWidth: 1))
-                            }
-                            .buttonStyle(BouncyButtonStyle(pressedScale: 0.92))
-
-                            Spacer(minLength: 0)
-                        }
-
-                        Text(selectedBrand.isEmpty
-                             ? "Tap + to add a brand"
-                             : "Tap to change brand")
-                            .font(Theme.syne(11))
-                            .foregroundStyle(campusTheme.textMuted)
-                            .padding(.leading, 4)
-                    }
-                    .padding(.bottom, 22)
-                    }
-
-                    if showsField(.condition) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Condition")
-                            .font(Theme.syne(13, weight: .bold))
-
-                        Button {
-                            withAnimation(.easeInOut(duration: 0.2)) {
-                                showConditionPicker.toggle()
-                                if showConditionPicker { showSizePicker = false }
-                            }
-                        } label: {
-                            HStack {
-                                Text(selectedCondition?.name ?? "Select condition")
-                                    .foregroundStyle(selectedCondition != nil ? campusTheme.textPrimary : campusTheme.textMuted)
-                                Spacer()
-                                Image(systemName: "chevron.down")
-                                    .font(.system(size: 13))
-                                    .foregroundStyle(campusTheme.textMuted)
-                                    .rotationEffect(.degrees(showConditionPicker ? 180 : 0))
-                            }
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 12)
-                            .background(campusTheme.elevatedSurface)
-                            .clipShape(RoundedRectangle(cornerRadius: 12))
-                            .overlay(RoundedRectangle(cornerRadius: 12).stroke(campusTheme.border, lineWidth: 1))
-                        }
-                        .buttonStyle(.plain)
-
-                        if showConditionPicker {
-                            VStack(spacing: 0) {
-                                ForEach(sellConditions) { cond in
-                                    Button {
-                                        selectedConditionID = cond.id
-                                        withAnimation { showConditionPicker = false }
-                                    } label: {
-                                        HStack {
-                                            VStack(alignment: .leading, spacing: 2) {
-                                                Text(cond.name)
-                                                    .font(Theme.syne(15, weight: .medium))
-                                                    .foregroundStyle(campusTheme.textPrimary)
-                                                Text(cond.desc)
-                                                    .font(Theme.syne(12))
-                                                    .foregroundStyle(campusTheme.textMuted)
-                                            }
-                                            Spacer()
-                                            if selectedConditionID == cond.id {
-                                                Circle()
-                                                    .fill(campusTheme.primary)
-                                                    .frame(width: 8, height: 8)
-                                            }
-                                        }
-                                        .padding(.horizontal, 14)
-                                        .padding(.vertical, 12)
-                                        .background(selectedConditionID == cond.id ? campusTheme.elevatedSurface : campusTheme.surface)
-                                    }
-                                    .buttonStyle(.plain)
-                                    if cond.id != sellConditions.last?.id {
-                                        Divider().padding(.horizontal, 14)
-                                    }
-                                }
-                            }
-                            .background(campusTheme.surface)
-                            .clipShape(RoundedRectangle(cornerRadius: 12))
-                            .overlay(RoundedRectangle(cornerRadius: 12).stroke(campusTheme.border, lineWidth: 1))
-                            .shadow(color: .black.opacity(0.06), radius: 8, y: 4)
-                            .transition(.opacity.combined(with: .move(edge: .top)))
-                        }
-                    }
-                    .padding(.bottom, 22)
-                    }
-
-                    if showsField(.size) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Size")
-                            .font(Theme.syne(13, weight: .bold))
-
-                        Button {
-                            withAnimation(.easeInOut(duration: 0.2)) {
-                                showSizePicker.toggle()
-                                if showSizePicker { showConditionPicker = false }
-                            }
-                        } label: {
-                            HStack {
-                                Text(selectedSizeLabel ?? "Select size")
-                                    .foregroundStyle(selectedSize != nil ? campusTheme.textPrimary : campusTheme.textMuted)
-                                Spacer()
-                                Image(systemName: "chevron.down")
-                                    .font(.system(size: 13))
-                                    .foregroundStyle(campusTheme.textMuted)
-                                    .rotationEffect(.degrees(showSizePicker ? 180 : 0))
-                            }
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 12)
-                            .background(campusTheme.elevatedSurface)
-                            .clipShape(RoundedRectangle(cornerRadius: 12))
-                            .overlay(RoundedRectangle(cornerRadius: 12).stroke(campusTheme.border, lineWidth: 1))
-                        }
-                        .buttonStyle(.plain)
-
-                        if showSizePicker {
-                            sizeOptionsPanel
-                                .transition(.opacity.combined(with: .move(edge: .top)))
-                        }
-                    }
-                    .padding(.bottom, 22)
-                    }
+                    if showsField(.photos) { photosSection }
+                    if showsField(.title) { titleSection }
+                    if showsField(.category) { categorySection }
+                    if showsField(.size) { sizeSection }
+                    if showsField(.condition) { conditionSection }
+                    if showsField(.brand) { brandSection }
 
                     if isScanReview {
                         scanSummaryCard
-                            .padding(.bottom, 22)
+                            .padding(.top, 24)
                     }
 
-
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack(spacing: 6) {
-                            Image(systemName: "dollarsign")
-                                .font(.system(size: 13))
-                            Text("Price")
-                                .font(Theme.syne(13, weight: .bold))
-                        }
-                        HStack(spacing: 0) {
-                            Text("$")
-                                .font(Theme.syne(18, weight: .semibold))
-                                .padding(.leading, 14)
-                            MoneyCentsField(text: $price, fontSize: 18, textColor: campusTheme.textPrimary)
-                                .frame(height: 24)
-                                .padding(.leading, 4)
-                                .padding(.trailing, 14)
-                                .padding(.vertical, 12)
-                        }
-                        .background(campusTheme.elevatedSurface)
-                        .clipShape(RoundedRectangle(cornerRadius: 12))
-                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(campusTheme.border, lineWidth: 1))
-
-                        if let rangeLabel = SellListingLookups.priceRangeLabel(min: priceRangeMin, max: priceRangeMax) {
-                            VStack(alignment: .leading, spacing: 10) {
-                                HStack(spacing: 6) {
-                                    Image(systemName: "chart.line.uptrend.xyaxis")
-                                        .font(.system(size: 12, weight: .semibold))
-                                        .foregroundStyle(campusTheme.tint)
-                                    Text("Usually sells for \(rangeLabel)")
-                                        .font(Theme.syne(13, weight: .semibold))
-                                        .foregroundStyle(campusTheme.textPrimary)
-                                }
-
-                                Text("Pick a price in this range — you set the final amount.")
-                                    .font(Theme.syne(11))
-                                    .foregroundStyle(campusTheme.textMuted)
-
-                                HStack(spacing: 8) {
-                                    if let min = priceRangeMin {
-                                        priceQuickPickButton(
-                                            title: "Low",
-                                            value: min
-                                        )
-                                    }
-                                    if let min = priceRangeMin, let max = priceRangeMax {
-                                        let mid = (min + max) / 2
-                                        priceQuickPickButton(
-                                            title: "Mid",
-                                            value: mid
-                                        )
-                                    }
-                                    if let max = priceRangeMax {
-                                        priceQuickPickButton(
-                                            title: "High",
-                                            value: max
-                                        )
-                                    }
-                                }
-                            }
-                            .padding(12)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(campusTheme.primary.opacity(0.08))
-                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                            .padding(.top, 4)
-                        } else {
-                            Text("Set a fair price for your item")
-                                .font(Theme.syne(11))
-                                .foregroundStyle(campusTheme.textMuted)
-                                .padding(.leading, 4)
-                        }
-                    }
-                    .padding(.bottom, 22)
-
-                    if showDescription || !description.isEmpty || !isScanReview {
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack(spacing: 6) {
-                            Image(systemName: "doc.text")
-                                .font(.system(size: 13))
-                            Text("Description")
-                                .font(Theme.syne(13, weight: .bold))
-                            Text("(Optional)")
-                                .font(Theme.syne(13))
-                                .foregroundStyle(campusTheme.textMuted)
-                        }
-                        ZStack(alignment: .topLeading) {
-                            if description.isEmpty {
-                                Text("Add details about size, brand, condition, or why you're selling...")
-                                    .font(Theme.syne(15))
-                                    .foregroundStyle(campusTheme.textMuted)
-                                    .padding(.horizontal, 14)
-                                    .padding(.vertical, 14)
-                                    .allowsHitTesting(false)
-                            }
-                            TextEditor(text: $description)
-                                .font(Theme.syne(15))
-                                .frame(minHeight: 100)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 8)
-                                .onChange(of: description) { newVal in
-                                    if newVal.count > 500 { description = String(newVal.prefix(500)) }
-                                }
-                                .scrollContentBackground(.hidden)
-                        }
-                        .background(campusTheme.elevatedSurface)
-                        .clipShape(RoundedRectangle(cornerRadius: 12))
-                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(campusTheme.border, lineWidth: 1))
-
-                        Text("\(description.count)/500 characters")
-                            .font(Theme.syne(11))
-                            .foregroundStyle(campusTheme.textMuted)
-                            .padding(.leading, 4)
-                    }
-                    .padding(.bottom, 24)
-                    } else {
-                        Button {
-                            withAnimation(Motion.snappy) { showDescription = true }
-                        } label: {
-                            Text("+ Add a description (optional)")
-                                .font(Theme.syne(14, weight: .bold))
-                                .foregroundStyle(campusTheme.textPrimary)
-                                .underline()
-                        }
-                        .buttonStyle(.plain)
-                        .padding(.bottom, 24)
-                    }
+                    priceSection
+                    descriptionSection
 
                     postListingBar
-                        .padding(.bottom, 20)
+                        .padding(.top, 26)
+                        .padding(.bottom, 22)
 
                     if !isScanReview {
                         tipsBox
@@ -1107,12 +1077,20 @@ struct CreateListingView: View {
                     // Clear the floating tab bar so the last card isn't hidden behind it.
                     Color.clear.frame(height: 120)
                 }
-                .padding(.horizontal, 16)
-                .padding(.top, 24)
+                .padding(.horizontal, 18)
+                .padding(.top, 10)
                 .padding(.bottom, 12)
             }
+            // Fade content out as it scrolls up under the header instead of a hard cut.
+            .mask {
+                VStack(spacing: 0) {
+                    LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
+                        .frame(height: 22)
+                    Color.black
+                }
+            }
         }
-        .background(campusTheme.wash)
+        .background { AuroraBackground() }
         .onAppear { applyPrefillIfNeeded() }
         .onChange(of: sizeChart) { newChart in
             // A T-shirt size can't carry over to shoes: re-read the scanned size or clear it.
@@ -1120,16 +1098,7 @@ struct CreateListingView: View {
                   !SellListingLookups.sizeOptions(for: newChart).contains(where: { $0.id == selectedSizeID }) else { return }
             selectedSizeID = SellListingLookups.sizeID(from: prefill?.rawSize, chart: newChart)
         }
-        .sheet(isPresented: $showCategorySheet) {
-            CategoryPickerSheet(
-                selectedGenderID: $selectedGenderID,
-                selectedGroupID: $selectedGroupID,
-                selectedCategoryID: $selectedCategoryID
-            )
-            .environment(\.campusTheme, campusTheme)
-            .presentationDetents([.fraction(0.75), .large])
-            .presentationDragIndicator(.visible)
-        }
+        .onChange(of: selectedBrand) { _ in reopenedSections.remove("brand") }
         .sheet(isPresented: $showBrandSheet) {
             BrandPickerSheet(selectedBrand: $selectedBrand)
                 .environment(\.campusTheme, campusTheme)
@@ -1279,35 +1248,27 @@ struct CreateListingView: View {
 
     private var tipsBox: some View {
         HStack(alignment: .top, spacing: 12) {
-            ZStack {
-                Circle()
-                    .fill(campusTheme.surface)
-                    .frame(width: 36, height: 36)
-                Image(systemName: "sparkles")
-                    .font(.system(size: 15))
-                    .foregroundStyle(campusTheme.tint)
-            }
+            Image(systemName: "sparkles")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(campusTheme.textPrimary)
+                .frame(width: 30, height: 30)
+                .background(Circle().fill(campusTheme.glassInset))
             VStack(alignment: .leading, spacing: 6) {
-                Text("Quick Tips")
-                    .font(Theme.syne(13, weight: .bold))
+                Text("quick tips")
+                    .font(Theme.syne(14, weight: .bold))
+                    .foregroundStyle(campusTheme.textPrimary)
                 VStack(alignment: .leading, spacing: 4) {
                     tipRow("Use clear, well-lit photos")
                     tipRow("Be honest about condition")
-                    tipRow("Include measurements for clothing")
+                    tipRow("Put measurements in the description")
                     tipRow("Check similar listings for pricing")
                 }
             }
+            Spacer(minLength: 0)
         }
         .padding(16)
-        .background(
-            LinearGradient(
-                colors: [campusTheme.primary.opacity(0.22), campusTheme.primary.opacity(0.06)],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-        )
-        .clipShape(RoundedRectangle(cornerRadius: 16))
-        .overlay(RoundedRectangle(cornerRadius: 16).stroke(campusTheme.primary.opacity(0.35), lineWidth: 1))
+        .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(campusTheme.glass))
+        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(campusTheme.border, lineWidth: 1))
     }
 
     @ViewBuilder
@@ -1329,18 +1290,17 @@ struct CreateListingView: View {
             VStack(spacing: 4) {
                 Text(title)
                     .font(Theme.syne(11, weight: .semibold))
-                    .foregroundStyle(isSelected ? Color.white.opacity(0.9) : campusTheme.textMuted)
+                    .foregroundStyle(isSelected ? campusTheme.background.opacity(0.75) : campusTheme.textMuted)
                 Text("$\(label)")
                     .font(Theme.syne(14, weight: .bold))
-                    .foregroundStyle(isSelected ? .white : campusTheme.textPrimary)
+                    .foregroundStyle(isSelected ? campusTheme.background : campusTheme.textPrimary)
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 10)
-            .background(isSelected ? campusTheme.primary : campusTheme.surface)
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(isSelected ? campusTheme.textPrimary : campusTheme.glass))
             .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .stroke(isSelected ? Color.clear : campusTheme.border, lineWidth: 1)
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .stroke(campusTheme.textPrimary.opacity(isSelected ? 0 : 0.16), lineWidth: 1)
             )
         }
         .buttonStyle(BouncyButtonStyle(pressedScale: 0.97))
@@ -1481,10 +1441,8 @@ struct CreateListingView: View {
             selectedConditionID = ""
             selectedSizeID = ""
             photos = []
-            showCategorySheet = false
             showBrandSheet = false
-            showConditionPicker = false
-            showSizePicker = false
+            reopenedSections = []
             postError = nil
             Motion.haptic(.medium)
             await dismissPostingCover()
@@ -1605,10 +1563,10 @@ struct CreateListingView: View {
             }
             .buttonStyle(.plain)
         }
-        .background(campusTheme.surface)
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .background(campusTheme.glass)
+        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
                 .stroke(campusTheme.border, lineWidth: 1)
         )
     }
@@ -1714,177 +1672,6 @@ struct CreateListingView: View {
         case "accessories", "sleepwear", "underwear", "swimwear", "costume": return "accessories"
         default: return groupID.isEmpty ? "tops" : groupID
         }
-    }
-}
-
-// MARK: - Category sheet (gender → group → piece)
-
-private struct CategoryPickerSheet: View {
-    @Environment(\.campusTheme) private var campusTheme
-    @Environment(\.dismiss) private var dismiss
-    @Binding var selectedGenderID: String
-    @Binding var selectedGroupID: String
-    @Binding var selectedCategoryID: String
-
-    var body: some View {
-        NavigationStack {
-            CategoryOptionList(
-                title: "Category",
-                options: sellGenders.map { ($0.id, $0.name) }
-            ) { genderID, genderName in
-                CategoryGroupListView(
-                    gender: SellGender(id: genderID, name: genderName),
-                    selectedGenderID: $selectedGenderID,
-                    selectedGroupID: $selectedGroupID,
-                    selectedCategoryID: $selectedCategoryID,
-                    onPicked: { dismiss() }
-                )
-            }
-            .background(campusTheme.wash.ignoresSafeArea())
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        dismiss()
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 20))
-                            .foregroundStyle(.secondary)
-                    }
-                }
-            }
-        }
-    }
-}
-
-private struct CategoryGroupListView: View {
-    @Environment(\.campusTheme) private var campusTheme
-    let gender: SellGender
-    @Binding var selectedGenderID: String
-    @Binding var selectedGroupID: String
-    @Binding var selectedCategoryID: String
-    let onPicked: () -> Void
-
-    private var groups: [SellCatalogGroup] {
-        sellGroups(for: gender.id)
-    }
-
-    var body: some View {
-        CategoryOptionList(
-            title: gender.name,
-            options: groups.map { ($0.id, $0.name) }
-        ) { groupID, _ in
-            if let group = groups.first(where: { $0.id == groupID }) {
-                CategoryPieceListView(
-                    gender: gender,
-                    group: group,
-                    selectedGenderID: $selectedGenderID,
-                    selectedGroupID: $selectedGroupID,
-                    selectedCategoryID: $selectedCategoryID,
-                    onPicked: onPicked
-                )
-            }
-        }
-        .background(campusTheme.wash.ignoresSafeArea())
-        .navigationTitle(gender.name)
-        .navigationBarTitleDisplayMode(.inline)
-    }
-}
-
-private struct CategoryPieceListView: View {
-    @Environment(\.campusTheme) private var campusTheme
-    let gender: SellGender
-    let group: SellCatalogGroup
-    @Binding var selectedGenderID: String
-    @Binding var selectedGroupID: String
-    @Binding var selectedCategoryID: String
-    let onPicked: () -> Void
-
-    private var pieces: [SellCategory] {
-        group.pieces + [SellCategory(id: "other", name: "Other")]
-    }
-
-    var body: some View {
-        ScrollView {
-            LazyVStack(spacing: 0) {
-                ForEach(Array(pieces.enumerated()), id: \.element.id) { index, piece in
-                    Button {
-                        selectedGenderID = gender.id
-                        selectedGroupID = group.id
-                        selectedCategoryID = piece.id
-                        Motion.haptic(.light)
-                        onPicked()
-                    } label: {
-                        HStack {
-                            Text(piece.name)
-                                .font(Theme.syne(16, weight: .regular))
-                                .foregroundStyle(campusTheme.textPrimary)
-                            Spacer()
-                            if selectedGenderID == gender.id,
-                               selectedGroupID == group.id,
-                               selectedCategoryID == piece.id {
-                                Image(systemName: "checkmark")
-                                    .font(.system(size: 14, weight: .semibold))
-                                    .foregroundStyle(campusTheme.tint)
-                            }
-                        }
-                        .padding(.horizontal, 20)
-                        .padding(.vertical, 18)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-
-                    if index < pieces.count - 1 {
-                        Divider()
-                            .padding(.leading, 20)
-                    }
-                }
-            }
-        }
-        .background(campusTheme.wash.ignoresSafeArea())
-        .navigationTitle(group.name)
-        .navigationBarTitleDisplayMode(.inline)
-    }
-}
-
-/// Shared list row layout matching the Men/Women category screens.
-private struct CategoryOptionList<Destination: View>: View {
-    @Environment(\.campusTheme) private var campusTheme
-    let title: String
-    let options: [(id: String, name: String)]
-    @ViewBuilder let destination: (_ id: String, _ name: String) -> Destination
-
-    var body: some View {
-        ScrollView {
-            LazyVStack(spacing: 0) {
-                ForEach(Array(options.enumerated()), id: \.element.id) { index, option in
-                    NavigationLink {
-                        destination(option.id, option.name)
-                    } label: {
-                        HStack {
-                            Text(option.name)
-                                .font(Theme.syne(16, weight: .regular))
-                                .foregroundStyle(campusTheme.textPrimary)
-                            Spacer()
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 13, weight: .semibold))
-                                .foregroundStyle(campusTheme.textMuted)
-                        }
-                        .padding(.horizontal, 20)
-                        .padding(.vertical, 18)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-
-                    if index < options.count - 1 {
-                        Divider()
-                            .padding(.leading, 20)
-                    }
-                }
-            }
-        }
-        .navigationTitle(title)
-        .navigationBarTitleDisplayMode(.inline)
     }
 }
 
@@ -2001,5 +1788,19 @@ private struct ImageDocumentPicker: UIViewControllerRepresentable {
             parent.onImages(images)
             parent.dismiss()
         }
+    }
+}
+
+/// Fades a view in when it appears (used when the category step swaps its tiles).
+private struct FadeInOnAppear: ViewModifier {
+    @State private var shown = false
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(shown ? 1 : 0)
+            .offset(y: shown ? 0 : 6)
+            .onAppear {
+                withAnimation(.easeOut(duration: 0.22)) { shown = true }
+            }
     }
 }
