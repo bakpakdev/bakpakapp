@@ -617,7 +617,7 @@ struct CreateListingView: View {
 
     private var photosSection: some View {
         VStack(alignment: .leading, spacing: 0) {
-            sectionLabel("photos", detail: "\(photos.count)/5 · first one is the cover", top: 14)
+            sectionLabel("photos", detail: "\(photos.count)/5 · first one is the cover", top: 6)
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), spacing: 8) {
                 ForEach(Array(photos.enumerated()), id: \.element.id) { idx, photo in
                     PhotoPreviewView(
@@ -739,7 +739,6 @@ struct CreateListingView: View {
     /// Sizes follow the category: pick Shoes and this turns into US shoe sizes.
     private var sizeSection: some View {
         let options = sizeOptions
-        let numbered = options.filter { $0.id != "other" }
         let other = options.first { $0.id == "other" }
         return VStack(alignment: .leading, spacing: 0) {
             sectionLabel("size", detail: selectedGroupID.isEmpty ? nil : sizeChart.caption)
@@ -754,17 +753,14 @@ struct CreateListingView: View {
                     .background(Capsule().fill(campusTheme.glass))
                     .overlay(Capsule().stroke(campusTheme.textPrimary.opacity(0.14), style: StrokeStyle(lineWidth: 1, dash: [5])))
             } else if sizeChart.usesGrid {
+                // Other sits in the grid as the last tile so the rows stay even.
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 5), spacing: 6) {
-                    ForEach(numbered) { size in
+                    ForEach(options) { size in
                         sizeCell(size)
                     }
                 }
-                if let other {
-                    chip(other.name, selected: selectedSizeID == other.id, small: true) { pickSize(other.id) }
-                        .padding(.top, 8)
-                    if selectedSizeID == other.id {
-                        hint(other.desc)
-                    }
+                if let other, selectedSizeID == other.id {
+                    hint(other.desc)
                 }
             } else {
                 FlowChips(spacing: 8) {
@@ -954,7 +950,16 @@ struct CreateListingView: View {
                     Color.clear.frame(height: 120)
                 }
                 .padding(.horizontal, 18)
+                .padding(.top, 10)
                 .padding(.bottom, 12)
+            }
+            // Fade content out as it scrolls up under the header instead of a hard cut.
+            .mask {
+                VStack(spacing: 0) {
+                    LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
+                        .frame(height: 22)
+                    Color.black
+                }
             }
         }
         .background { AuroraBackground() }
