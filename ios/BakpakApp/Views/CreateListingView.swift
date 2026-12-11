@@ -377,7 +377,8 @@ struct CreateListingView: View {
     @State private var scanMissing: Set<ListingField> = []
     @State private var showAllFields = false
     @State private var showDescription = false
-    @Namespace private var categoryNamespace
+    /// The pick a step had before it was reopened, so it still shows which one you had.
+    @State private var reopenedPick: String?
 
     private enum ListingField: Hashable {
         case photos, title, category, brand, condition, size
@@ -709,12 +710,24 @@ struct CreateListingView: View {
                 }
             }
             .padding(.top, selectedGenderID.isEmpty ? 0 : 12)
-            .transition(.opacity.combined(with: .offset(y: 10)))
+            .id(categoryStep)
+            // Old tiles leave fast; new ones fade in once the layout below has settled,
+            // so the two never sit on top of each other.
+            .transition(.asymmetric(
+                insertion: .opacity.animation(.easeOut(duration: 0.2).delay(0.16)),
+                removal: .opacity.animation(.easeOut(duration: 0.08))
+            ))
 
             if !selectedGenderID.isEmpty, selectedPiece == nil {
                 hint("Tap a pick above to change it")
             }
         }
+    }
+
+    private var categoryStep: Int {
+        if selectedGenderID.isEmpty { return 0 }
+        if selectedGroup == nil { return 1 }
+        return selectedPiece == nil ? 2 : 3
     }
 
     private var crumbArrow: some View {
@@ -736,10 +749,11 @@ struct CreateListingView: View {
                 .lineLimit(1)
                 .padding(.horizontal, 15)
                 .frame(height: 38)
-                .background(Capsule().fill(campusTheme.textPrimary).matchedGeometryEffect(id: id, in: categoryNamespace))
+                .background(Capsule().fill(campusTheme.textPrimary))
                 .contentShape(Capsule())
         }
         .buttonStyle(BouncyButtonStyle(pressedScale: 0.95))
+        .transition(.opacity.combined(with: .scale(scale: 0.85, anchor: .leading)))
         .accessibilityLabel(label)
         .accessibilityHint("Change this pick")
     }
@@ -749,22 +763,32 @@ struct CreateListingView: View {
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: columns), spacing: 8) {
             ForEach(items, id: \.key) { item in
                 let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+                let wasPicked = reopenedPick == item.key
                 Button {
                     Motion.haptic(.light)
+                    reopenedPick = nil
                     withAnimation(Motion.snappy) { onPick(item.key) }
                 } label: {
-                    Text(item.name)
-                        .font(Theme.syne(14, weight: .semibold))
-                        .foregroundStyle(campusTheme.textPrimary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                        .padding(.horizontal, 12)
-                        .frame(maxWidth: .infinity, alignment: columns == 3 ? .center : .leading)
-                        .frame(height: 48)
-                        .background(shape.fill(campusTheme.glass).matchedGeometryEffect(id: item.key, in: categoryNamespace))
-                        .overlay(shape.stroke(campusTheme.textPrimary.opacity(0.14), lineWidth: 1))
-                        .contentShape(shape)
+                    HStack(spacing: 6) {
+                        Text(item.name)
+                            .font(Theme.syne(14, weight: .semibold))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                        if wasPicked, columns != 3 {
+                            Spacer(minLength: 0)
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 11, weight: .bold))
+                        }
+                    }
+                    .foregroundStyle(campusTheme.textPrimary)
+                    .padding(.horizontal, 12)
+                    .frame(maxWidth: .infinity, alignment: columns == 3 ? .center : .leading)
+                    .frame(height: 48)
+                    .background(shape.fill(wasPicked ? campusTheme.glassStrong : campusTheme.glass))
+                    .overlay(shape.stroke(campusTheme.textPrimary.opacity(wasPicked ? 0.55 : 0.14), lineWidth: wasPicked ? 1.5 : 1))
+                    .contentShape(shape)
                 }
+                .accessibilityAddTraits(wasPicked ? .isSelected : [])
                 .buttonStyle(BouncyButtonStyle(pressedScale: 0.96))
             }
         }
@@ -772,6 +796,11 @@ struct CreateListingView: View {
 
     /// 0 = back to who it's for, 1 = back to the group, 2 = back to the piece.
     private func reopenCategory(at step: Int) {
+        switch step {
+        case 0: reopenedPick = "gender-\(selectedGenderID)"
+        case 1: reopenedPick = "group-\(selectedGroupID)"
+        default: reopenedPick = "piece-\(selectedCategoryID)"
+        }
         if step <= 2 { selectedCategoryID = "" }
         if step <= 1 { selectedGroupID = "" }
         if step == 0 { selectedGenderID = "" }
