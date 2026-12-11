@@ -2,7 +2,8 @@
   "enabledPlugins": {
     "ponytail@ponytail": true,
     "unslop@heydamir": true,
-    "lemo-opuscar@lemolab": true
+    "lemo-opuscar@lemolab": true,
+    "graphify@graphify": true
   },
   "extraKnownMarketplaces": {
     "ponytail": {
@@ -21,6 +22,12 @@
       "source": {
         "source": "github",
         "repo": "lemomo-ai/lemo-opuscar"
+      }
+    },
+    "graphify": {
+      "source": {
+        "source": "github",
+        "repo": "Graphify-Labs/graphify"
       }
     }
   }
