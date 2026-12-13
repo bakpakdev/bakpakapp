@@ -142,26 +142,103 @@ const runway = (o) => `about $${o.remaining.toFixed(2)} left, ${Math.max(0, Math
 
 const settle = (p) => p.catch((e) => ({ error: String(e.message || e) }));
 
+const API = env('ANALYTICS_API_URL', 'https://popup-api-hwbg.onrender.com');
+const SITE = env('ANALYTICS_SITE_URL', 'https://www.usepopupapp.com');
+
+const timedFetch = (url, opts = {}, ms = 60_000) => fetch(url, { ...opts, signal: AbortSignal.timeout(ms) });
+
+// Live health checks. Each returns { name, ok, level: 'critical' | 'warn', detail }.
+async function healthChecks({ db, stripe, mail, openai }) {
+  const supaUrl = env('SUPABASE_URL'), supaKey = env('SUPABASE_SERVICE_ROLE_KEY');
+  const stripeKey = env('ANALYTICS_STRIPE_KEY') || env('STRIPE_SECRET_KEY');
+  const dayAgo = Math.floor(Date.now() / 1000) - 86400;
+  const stripeGet = (p) => timedFetch(`https://api.stripe.com/v1/${p}`, { headers: { Authorization: `Bearer ${stripeKey}` } }, 20_000)
+    .then(async (r) => (r.ok ? r.json() : Promise.reject(new Error(`Stripe ${r.status}`))));
+  const check = async (name, level, fn) => {
+    try { return { name, level, ...(await fn()) }; }
+    catch (e) { return { name, level, ok: false, detail: String(e.message || e).slice(0, 200) }; }
+  };
+
+  return Promise.all([
+    // Render's free tier sleeps, so a slow first answer is normal; only no answer is a problem.
+    check('Backend API', 'critical', async () => {
+      const r = await timedFetch(`${API}/api/payments/health`);
+      if (!r.ok) return { ok: false, detail: `${API} answered ${r.status}` };
+      const h = await r.json();
+      const bad = [!h.stripeConfigured && 'Stripe not configured', h.missingStripeEnv?.length && `missing ${h.missingStripeEnv.join(', ')}`,
+        !h.supabaseServiceRole && 'Supabase key missing'].filter(Boolean);
+      return { ok: !bad.length, detail: bad.join('; ') || `up · Stripe ${h.stripeEnvironment || 'configured'}` };
+    }),
+    check('Website', 'warn', async () => {
+      const r = await timedFetch(SITE, {}, 20_000);
+      return { ok: r.ok, detail: `${SITE} answered ${r.status}` };
+    }),
+    check('Supabase', 'critical', async () => ({ ok: !db.error, detail: db.error || 'database answering' })),
+    check('Stripe API', 'critical', async () => ({ ok: !stripe.error, detail: stripe.error || (stripe.live ? 'live mode' : 'TEST mode key') })),
+    check('Stripe webhooks', 'critical', async () => {
+      const w = await stripeGet('webhook_endpoints?limit=20');
+      const off = w.data.filter((e) => e.status !== 'enabled');
+      return {
+        ok: w.data.length > 0 && !off.length,
+        detail: !w.data.length ? 'no webhook endpoints' : off.length ? `disabled: ${off.map((e) => e.url).join(', ')}` : `${w.data.length} enabled`,
+      };
+    }),
+    check('Disputes (24h)', 'critical', async () => {
+      const d = await stripeGet(`disputes?created[gte]=${dayAgo}&limit=100`);
+      return { ok: !d.data.length, detail: d.data.length ? `${d.data.length} new dispute(s), respond in the Stripe dashboard` : 'none' };
+    }),
+    check('Failed payments today', 'warn', async () => ({
+      ok: !stripe.failed,
+      detail: stripe.failed ? Object.entries(stripe.reasons).map(([r, n]) => `${r} ×${n}`).join('; ') : 'none',
+    })),
+    check('Seller payouts (24h)', 'critical', async () => {
+      const since = new Date(Date.now() - 86400_000).toISOString();
+      const r = await timedFetch(`${supaUrl}/rest/v1/seller_payouts?select=failure_reason&status=eq.failed&created_at=gte.${since}`,
+        { headers: { apikey: supaKey, Authorization: `Bearer ${supaKey}` } }, 20_000);
+      if (!r.ok) return { ok: false, detail: `Supabase ${r.status}` };
+      const rows = await r.json();
+      return { ok: !rows.length, detail: rows.length ? `${rows.length} failed: ${[...new Set(rows.map((x) => x.failure_reason || '?'))].join('; ')}` : 'none failed' };
+    }),
+    check('OpenAI credit', 'critical', async () => ({
+      ok: !openai.error && !openai.low,
+      detail: openai.error || (openai.low ? runway(openai) : openai.remaining === null ? 'balance not set' : `$${openai.remaining.toFixed(2)} left`),
+    })),
+    check('Support mail count', 'warn', async () => {
+      if (mail.error) return { ok: false, detail: mail.error };
+      const f = fs.existsSync(MAIL_FILE) ? JSON.parse(fs.readFileSync(MAIL_FILE, 'utf8')) : null;
+      const stale = f && Date.now() - new Date(f.updatedAt) > 3 * 3600_000;
+      return { ok: !stale, detail: stale ? 'the hourly Claude task has not run in 3+ hours (is the Claude app open?)' : 'up to date' };
+    }),
+  ]);
+}
+
 async function metrics() {
   const [db, stripe, mail, openai] = await Promise.all([
     settle(supabaseDaily()), settle(stripeToday()), settle(supportMailToday()), settle(openaiCredits()),
   ]);
-  const alerts = [];
-  if (openai.low) alerts.push(`OpenAI credits: ${runway(openai)} Top up before the AI camera stops working.`);
-  if (stripe.failed) alerts.push(`${stripe.failed} payment${stripe.failed > 1 ? 's' : ''} failed today.`);
-  return { at: new Date().toISOString(), tz: TZ, db, stripe, mail, openai, alerts };
+  const checks = await healthChecks({ db, stripe, mail, openai });
+  const alerts = checks.filter((c) => !c.ok)
+    .sort((a, b) => (a.level === b.level ? 0 : a.level === 'critical' ? -1 : 1))
+    .map((c) => ({ level: c.level, text: `${c.name}: ${c.detail}` }));
+  return { at: new Date().toISOString(), tz: TZ, db, stripe, mail, openai, checks, alerts };
 }
 
-// Mac notification once a day while the server runs.
-let lastNotified = '';
-async function checkAndNotify() {
-  const o = await settle(openaiCredits());
+const notify = (msg) => execFile('osascript', ['-e', `display notification ${JSON.stringify(msg)} with title "popup" sound name "Ping"`]);
+
+// Mac notification for each critical problem, at most once a day per check.
+const STATE_FILE = path.join(__dirname, '.notified.json');
+async function checkAndNotify(m) {
+  m = m || (await metrics());
   const day = new Date().toDateString();
-  if (o.low && lastNotified !== day) {
-    lastNotified = day;
-    const msg = `OpenAI credits: ${runway(o)}`;
-    execFile('osascript', ['-e', `display notification ${JSON.stringify(msg)} with title "popup" sound name "Ping"`]);
+  const seen = fs.existsSync(STATE_FILE) ? JSON.parse(fs.readFileSync(STATE_FILE, 'utf8')) : {};
+  for (const a of m.alerts.filter((x) => x.level === 'critical')) {
+    const key = a.text.split(':')[0];
+    if (seen[key] === day) continue;
+    seen[key] = day;
+    notify(a.text);
   }
+  fs.writeFileSync(STATE_FILE, JSON.stringify(seen));
+  return m;
 }
 
 if (require.main === module) {
@@ -180,8 +257,8 @@ if (require.main === module) {
       res.writeHead(500).end(String(e.message || e));
     }
   }).listen(PORT, '127.0.0.1', () => console.log(`popup analytics → http://127.0.0.1:${PORT}`));
-  checkAndNotify();
-  setInterval(checkAndNotify, 30 * 60 * 1000);
+  checkAndNotify().catch(console.error);
+  setInterval(() => checkAndNotify().catch(console.error), 30 * 60 * 1000);
 }
 
-module.exports = { metrics };
+module.exports = { metrics, checkAndNotify };
