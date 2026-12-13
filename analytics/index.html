@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>popup analytics</title>
+<style>
+  :root { color-scheme: dark; --bg:#0A0A0A; --card:#151515; --line:#262626; --text:#FAFAFA; --dim:#A3A3A3; --bad:#F87171; --warn:#FBBF24; --good:#4ADE80; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:15px/1.45 -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif; }
+  main { max-width:1040px; margin:0 auto; padding:40px 24px 64px; }
+  header { display:flex; align-items:baseline; justify-content:space-between; gap:16px; margin-bottom:28px; }
+  h1 { font-size:34px; font-weight:900; letter-spacing:-0.5px; margin:0; }
+  .meta { color:var(--dim); font-size:13px; }
+  button { background:none; color:var(--dim); border:1px solid var(--line); border-radius:8px; padding:6px 12px; font:inherit; font-size:13px; cursor:pointer; }
+  button:hover { color:var(--text); }
+  .alerts:empty { display:none; }
+  .alert { background:#2A1A06; border:1px solid #5C3A0A; color:var(--warn); border-radius:12px; padding:12px 16px; margin-bottom:10px; font-weight:600; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(230px, 1fr)); gap:12px; margin-top:16px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:18px; min-height:150px; display:flex; flex-direction:column; }
+  .label { color:var(--dim); font-size:13px; }
+  .value { font-size:40px; font-weight:800; letter-spacing:-1px; margin:4px 0 2px; font-variant-numeric:tabular-nums; }
+  .sub { color:var(--dim); font-size:13px; }
+  .sub.bad { color:var(--bad); }
+  .err { color:var(--warn); font-size:13px; margin-top:6px; }
+  .spark { display:flex; align-items:flex-end; gap:3px; height:36px; margin-top:auto; padding-top:12px; }
+  .spark i { flex:1; background:#3F3F46; border-radius:2px; min-height:2px; }
+  .spark i:last-child { background:var(--text); }
+  h2 { font-size:15px; margin:40px 0 8px; }
+  ul.gaps { color:var(--dim); font-size:14px; padding-left:18px; margin:0; }
+  ul.gaps li { margin:4px 0; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div>
+      <h1>popup</h1>
+      <div class="meta" id="meta">Loading…</div>
+    </div>
+    <button id="refresh" type="button">Refresh</button>
+  </header>
+
+  <div class="alerts" id="alerts" role="status"></div>
+  <div class="grid" id="grid"></div>
+
+  <h2>Not measured yet</h2>
+  <ul class="gaps">
+    <li>AI camera scans per day: the backend doesn't save scans. OpenAI spend above is the closest number.</li>
+    <li>Daily users for past days undercount: Supabase only keeps each sign-in's first and latest refresh. Today's number is exact.</li>
+    <li>Failed payments come from Stripe charges, so a buyer who backs out before paying isn't counted as failed.</li>
+  </ul>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const usd = (c) => (c / 100).toLocaleString(undefined, { style: 'currency', currency: 'USD' });
+const esc = (s) => String(s).replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
+
+function card(label, value, sub = '', { spark, err, bad } = {}) {
+  const bars = spark ? `<div class="spark" aria-hidden="true">${spark.map((v) => {
+    const max = Math.max(1, ...spark);
+    return `<i style="height:${Math.max(4, (v / max) * 100)}%" title="${v}"></i>`;
+  }).join('')}</div>` : '';
+  return `<section class="card"><div class="label">${esc(label)}</div>
+    <div class="value">${value === null ? '–' : esc(value)}</div>
+    <div class="sub${bad ? ' bad' : ''}">${sub}</div>${err ? `<div class="err">${esc(err)}</div>` : ''}${bars}</section>`;
+}
+
+async function load() {
+  $('meta').textContent = 'Loading…';
+  const m = await fetch('/api/metrics').then((r) => r.json());
+  const days = m.db.days || [];
+  const today = days.at(-1) || {};
+  const series = (k) => days.map((d) => Number(d[k]));
+  const total = (k) => (days.length ? `${series(k).reduce((a, b) => a + b, 0)} in 14 days` : '');
+  const dbErr = m.db.error;
+  const s = m.stripe, mail = m.mail, o = m.openai;
+
+  $('alerts').innerHTML = m.alerts.map((a) => `<div class="alert">${esc(a)}</div>`).join('');
+  $('grid').innerHTML = [
+    card('Active users today', dbErr ? null : today.active_users, days.length ? 'last 14 days below' : '', { spark: series('active_users'), err: dbErr }),
+    card('New users today', dbErr ? null : today.new_users, total('new_users'), { spark: series('new_users'), err: dbErr }),
+    card('Listings today', dbErr ? null : today.listings, total('listings'), { spark: series('listings'), err: dbErr }),
+    card('Payments today', s.error ? null : s.succeeded, s.error ? '' : `${usd(s.succeededCents)} charged${s.live ? '' : ' (test mode)'}`,
+      { spark: series('payments_paid'), err: s.error }),
+    card('Failed payments today', s.error ? null : s.failed,
+      s.error ? '' : Object.entries(s.reasons).map(([r, n]) => `${esc(r)} ×${n}`).join('<br>') || 'none', { err: s.error, bad: s.failed > 0 }),
+    card('Support emails today', mail.error ? null : mail.received, esc(mail.user || ''), { err: mail.error }),
+    card('OpenAI credit left', o.error || o.remaining === null ? null : `$${o.remaining.toFixed(2)}`,
+      o.error ? '' : `$${o.today.toFixed(2)} spent today · alert under $${o.alertBelow}` +
+        (o.remaining === null ? '<br>Set OPENAI_BALANCE_USD and OPENAI_BALANCE_AS_OF to see what is left' : ''),
+      { err: o.error, bad: o.low }),
+  ].join('');
+  $('meta').textContent = `Updated ${new Date(m.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} · ${m.tz} · only on this Mac`;
+}
+
+$('refresh').onclick = () => load().catch((e) => ($('meta').textContent = `Couldn't load: ${e.message}`));
+$('refresh').onclick();
+setInterval(() => $('refresh').onclick(), 5 * 60 * 1000);
+</script>
+</body>
+</html>

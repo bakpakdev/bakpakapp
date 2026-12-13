@@ -1,0 +1,19 @@
+# popup analytics (local only)
+
+A small dashboard that runs on this Mac. Don't deploy it: it reads live keys.
+
+```bash
+node analytics/server.js
+```
+
+Then open http://127.0.0.1:5055. It only listens on 127.0.0.1 and has no dependencies (Node 22+).
+
+| Number | Comes from |
+| --- | --- |
+| Active users, new users, listings, paid meetups | Supabase function `analytics_daily` (`supabase/migrate_analytics.sql`, run once) |
+| Payments and failed payments today | Stripe charges |
+| Support emails today | Gmail inbox over IMAP (app password) |
+| OpenAI credit left + low-credit alert | OpenAI Costs API (admin key) minus the balance you enter |
+
+Keys: Supabase and Stripe come from `backend/.env`; the rest go in `analytics/.env` (see `.env.example`). Both are gitignored.
+While the server runs it checks OpenAI credit every 30 minutes and shows a Mac notification once a day when it's low.
