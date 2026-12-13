@@ -87,7 +87,9 @@ async function load() {
       s.error ? '' : Object.entries(s.reasons).map(([r, n]) => `${esc(r)} ×${n}`).join('<br>') || 'none', { err: s.error, bad: s.failed > 0 }),
     card('Support emails today', mail.error ? null : mail.received, esc(mail.user || '') + (mail.note ? `<br>${esc(mail.note)}` : ''), { err: mail.error }),
     card('OpenAI credit left', o.error || o.remaining === null ? null : `$${o.remaining.toFixed(2)}`,
-      o.error ? '' : `$${o.today.toFixed(2)} spent today · alert under $${o.alertBelow}` +
+      o.error ? '' : `$${o.today.toFixed(2)} today · $${(o.perDay ?? 0).toFixed(2)}/day this week` +
+        (o.remaining !== null ? `<br>${o.daysLeft === null ? 'no use this week' : `${Math.floor(o.daysLeft)} days left at this pace`} · alerts under ${o.alertDays} days` : '') +
+        (o.low ? `<br>Add about $${o.recommendTopUp}` : '') +
         (o.remaining === null ? '<br>Set OPENAI_BALANCE_USD and OPENAI_BALANCE_AS_OF to see what is left' : ''),
       { err: o.error, bad: o.low }),
   ].join('');

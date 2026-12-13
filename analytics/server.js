@@ -94,14 +94,18 @@ function supportMailToday() {
 }
 
 // OpenAI has no balance API. Remaining = the balance you saw on the billing page − spend since then (Costs API).
+// The alert is about runway, not a dollar floor: it fires when the last 7 days' pace would use up the credit soon.
 async function openaiCredits() {
   const admin = env('OPENAI_ADMIN_KEY');
   const balance = Number(env('OPENAI_BALANCE_USD', 'NaN'));
   const asOf = env('OPENAI_BALANCE_AS_OF');
-  const alertBelow = Number(env('OPENAI_ALERT_BELOW_USD', '5'));
-  if (!admin) return { error: 'Add OPENAI_ADMIN_KEY to analytics/.env', alertBelow };
-  const start = asOf ? Math.floor(new Date(`${asOf}T00:00:00`) / 1000) : Math.floor(Date.now() / 1000) - 30 * 86400;
-  let spent = 0, today = 0, page = null;
+  const alertDays = Number(env('OPENAI_ALERT_DAYS', '14'));
+  if (!admin) return { error: 'Add OPENAI_ADMIN_KEY to analytics/.env' };
+  const now = Math.floor(Date.now() / 1000);
+  const weekStart = now - 7 * 86400;
+  const asOfStart = asOf ? Math.floor(new Date(`${asOf}T00:00:00`) / 1000) : now - 30 * 86400;
+  const start = Math.min(asOfStart, weekStart);
+  let spent = 0, today = 0, week = 0, page = null;
   const todayStart = startOfTodayUnix();
   for (let i = 0; i < 20; i++) {
     const q = new URLSearchParams({ start_time: String(start), bucket_width: '1d', limit: '180' });
@@ -109,19 +113,32 @@ async function openaiCredits() {
     const res = await fetch(`https://api.openai.com/v1/organization/costs?${q}`, {
       headers: { Authorization: `Bearer ${admin}` },
     });
-    if (!res.ok) return { error: `OpenAI ${res.status}: ${(await res.text()).slice(0, 200)}`, alertBelow };
+    if (!res.ok) return { error: `OpenAI ${res.status}: ${(await res.text()).slice(0, 200)}` };
     const body = await res.json();
     for (const b of body.data) {
       const v = b.results.reduce((s, r) => s + Number(r.amount?.value || 0), 0);
-      spent += v;
+      if (b.start_time >= asOfStart) spent += v;
+      if (b.end_time > weekStart) week += v;
       if (b.end_time > todayStart) today += v;
     }
     if (!body.has_more) break;
     page = body.next_page;
   }
   const remaining = Number.isFinite(balance) && asOf ? balance - spent : null;
-  return { spent, today, remaining, asOf: asOf || null, alertBelow, low: remaining !== null && remaining < alertBelow };
+  const perDay = week / 7;
+  const daysLeft = remaining === null ? null : perDay > 0 ? remaining / perDay : Infinity;
+  return {
+    spent, today, perDay, remaining, daysLeft, alertDays, asOf: asOf || null,
+    recommendTopUp: recommendTopUp(perDay),
+    low: remaining !== null && (remaining <= 0 || daysLeft < alertDays),
+  };
 }
+
+// Enough for ~2 months at the current pace, rounded up to $5, never under $10.
+const recommendTopUp = (perDay) => Math.max(10, Math.ceil((perDay * 60) / 5) * 5);
+console.assert(recommendTopUp(0) === 10 && recommendTopUp(0.5) === 30 && recommendTopUp(0.51) === 35, 'recommendTopUp');
+
+const runway = (o) => `about $${o.remaining.toFixed(2)} left, ${Math.max(0, Math.floor(o.daysLeft))} days at this week's pace ($${o.perDay.toFixed(2)}/day). Add about $${o.recommendTopUp}.`;
 
 const settle = (p) => p.catch((e) => ({ error: String(e.message || e) }));
 
@@ -130,7 +147,7 @@ async function metrics() {
     settle(supabaseDaily()), settle(stripeToday()), settle(supportMailToday()), settle(openaiCredits()),
   ]);
   const alerts = [];
-  if (openai.low) alerts.push(`OpenAI credits are low: about $${openai.remaining.toFixed(2)} left. Top up before the AI camera stops working.`);
+  if (openai.low) alerts.push(`OpenAI credits: ${runway(openai)} Top up before the AI camera stops working.`);
   if (stripe.failed) alerts.push(`${stripe.failed} payment${stripe.failed > 1 ? 's' : ''} failed today.`);
   return { at: new Date().toISOString(), tz: TZ, db, stripe, mail, openai, alerts };
 }
@@ -142,7 +159,7 @@ async function checkAndNotify() {
   const day = new Date().toDateString();
   if (o.low && lastNotified !== day) {
     lastNotified = day;
-    const msg = `About $${o.remaining.toFixed(2)} of OpenAI credit left. Top up so the AI camera keeps working.`;
+    const msg = `OpenAI credits: ${runway(o)}`;
     execFile('osascript', ['-e', `display notification ${JSON.stringify(msg)} with title "popup" sound name "Ping"`]);
   }
 }

@@ -16,4 +16,5 @@ Then open http://127.0.0.1:5055. It only listens on 127.0.0.1 and has no depende
 | OpenAI credit left + low-credit alert | OpenAI Costs API (admin key) minus the balance you enter |
 
 Keys: Supabase and Stripe come from `backend/.env`; the rest go in `analytics/.env` (see `.env.example`). Both are gitignored.
-While the server runs it checks OpenAI credit every 30 minutes and shows a Mac notification once a day when it's low.
+While the server runs it checks OpenAI credit every 30 minutes. When the last 7 days' pace would use it up within OPENAI_ALERT_DAYS (14), it shows a Mac notification once a day with a recommended top-up (about 2 months of use, at least $10).
+After each top-up, update OPENAI_BALANCE_USD and OPENAI_BALANCE_AS_OF.
