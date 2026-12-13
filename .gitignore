@@ -59,3 +59,6 @@ desktop.ini
 
 # Xcode per-user state
 xcuserdata/
+
+# Local analytics (analytics/)
+analytics/support-mail.json

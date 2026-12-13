@@ -85,7 +85,7 @@ async function load() {
       { spark: series('payments_paid'), err: s.error }),
     card('Failed payments today', s.error ? null : s.failed,
       s.error ? '' : Object.entries(s.reasons).map(([r, n]) => `${esc(r)} ×${n}`).join('<br>') || 'none', { err: s.error, bad: s.failed > 0 }),
-    card('Support emails today', mail.error ? null : mail.received, esc(mail.user || ''), { err: mail.error }),
+    card('Support emails today', mail.error ? null : mail.received, esc(mail.user || '') + (mail.note ? `<br>${esc(mail.note)}` : ''), { err: mail.error }),
     card('OpenAI credit left', o.error || o.remaining === null ? null : `$${o.remaining.toFixed(2)}`,
       o.error ? '' : `$${o.today.toFixed(2)} spent today · alert under $${o.alertBelow}` +
         (o.remaining === null ? '<br>Set OPENAI_BALANCE_USD and OPENAI_BALANCE_AS_OF to see what is left' : ''),

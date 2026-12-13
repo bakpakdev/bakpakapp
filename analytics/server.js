@@ -60,11 +60,23 @@ async function stripeToday() {
   return { succeeded, failed, succeededCents, reasons, live: key.includes('_live_') };
 }
 
+// Written hourly by the "popup support mail count" Claude scheduled task, which reads Gmail through Claude's connector.
+const MAIL_FILE = path.join(__dirname, 'support-mail.json');
+function supportMailFromClaude(user) {
+  if (!fs.existsSync(MAIL_FILE)) return { error: 'Waiting for the hourly Claude task to write analytics/support-mail.json', user };
+  const f = JSON.parse(fs.readFileSync(MAIL_FILE, 'utf8'));
+  const d = new Date();
+  const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  if (f.date !== today) return { received: 0, user, note: 'no count from Claude yet today' };
+  const at = new Date(f.updatedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  return { received: f.received, user, note: `counted by Claude at ${at}` };
+}
+
 // Gmail over IMAP with curl (ships with macOS). Needs a Google app password, not the account password.
 function supportMailToday() {
   const user = env('SUPPORT_EMAIL', 'popupapp.support@gmail.com');
   const pass = env('SUPPORT_EMAIL_APP_PASSWORD').replace(/\s/g, '');
-  if (!pass) return Promise.resolve({ error: 'Add SUPPORT_EMAIL_APP_PASSWORD to analytics/.env', user });
+  if (!pass) return Promise.resolve(supportMailFromClaude(user));
   const d = new Date();
   const since = `${d.getDate()}-${'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ')[d.getMonth()]}-${d.getFullYear()}`;
   return new Promise((resolve) => {
