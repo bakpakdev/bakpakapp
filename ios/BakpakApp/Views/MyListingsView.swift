@@ -81,9 +81,7 @@ struct MyListingsView: View {
                 appState.path.append(.productDetail(product.id))
             } label: {
                 HStack(spacing: 12) {
-                    AsyncImage(url: URL(string: product.images?.first?.url ?? "")) { image in
-                        image.resizable().scaledToFill()
-                    } placeholder: {
+                    ListingImage(url: product.images?.first?.url) {
                         campusTheme.elevatedSurface
                     }
                     .frame(width: 72, height: 72)
