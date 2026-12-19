@@ -11,6 +11,23 @@ enum SupabaseProductService {
         "images (id, url, is_primary), " +
         "profiles (\(profileSelect))"
 
+    private static let knownLock = NSLock()
+    private static var known: [String: Product] = [:]
+
+    /// Keeps fetched listings so a tapped one can open before its refresh comes back.
+    private static func remember(_ products: [Product]) -> [Product] {
+        knownLock.lock()
+        defer { knownLock.unlock() }
+        for product in products { known[product.id.lowercased()] = product }
+        return products
+    }
+
+    static func knownProduct(id: String) -> Product? {
+        knownLock.lock()
+        defer { knownLock.unlock() }
+        return known[id.lowercased()]
+    }
+
     static func fetchDiscover(client: SupabaseClient, school: String?) async throws -> [Product] {
         var q = client
             .from("products")
@@ -24,7 +41,7 @@ enum SupabaseProductService {
             .limit(100)
             .execute()
             .value
-        return rows.map(\.asProduct)
+        return remember(rows.map(\.asProduct))
     }
 
     static func search(client: SupabaseClient, query: String, category: String?, school: String?) async throws -> [Product] {
@@ -106,7 +123,7 @@ enum SupabaseProductService {
                 .limit(100)
                 .execute()
                 .value
-            return SearchEngine.Ranked(products: rows.map(\.asProduct), exact: true)
+            return SearchEngine.Ranked(products: remember(rows.map(\.asProduct)), exact: true)
         }
 
         // Candidates: any listing that mentions any word (or synonym) of the query, plus the
@@ -148,7 +165,7 @@ enum SupabaseProductService {
         guard let row = rows.first else {
             throw SupabaseDataError.notFound
         }
-        return row.asProduct
+        return remember([row.asProduct])[0]
     }
 
     static func fetchProductsByIds(client: SupabaseClient, ids: [String]) async throws -> [Product] {
@@ -160,7 +177,7 @@ enum SupabaseProductService {
             .in("id", values: unique)
             .execute()
             .value
-        return rows.map(\.asProduct)
+        return remember(rows.map(\.asProduct))
     }
 
     /// A seller's listings on one campus. Legacy rows with no school count for the
@@ -179,7 +196,7 @@ enum SupabaseProductService {
             .order("created_at", ascending: false)
             .execute()
             .value
-        return rows.map(\.asProduct)
+        return remember(rows.map(\.asProduct))
     }
 
     private static func sellerIds(client: SupabaseClient, matching query: String) async throws -> [String] {

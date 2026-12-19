@@ -66,7 +66,7 @@ extension View {
 }
 
 /// Big pill button: solid (white in dark mode, black in light) or glass.
-private struct UsernamePillButton: View {
+struct UsernamePillButton: View {
     let title: String
     var solid: Bool = true
     var isLoading: Bool = false

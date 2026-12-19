@@ -614,17 +614,12 @@ struct ProductDetailView: View {
 
     private func ownerHeroSummary(_ product: Product) -> some View {
         HStack(spacing: 14) {
-            AsyncImage(url: URL(string: imageURLs.first ?? "")) { phase in
-                switch phase {
-                case .success(let image):
-                    image.resizable().scaledToFill()
-                default:
-                    campusTheme.elevatedSurface
-                        .overlay {
-                            Image(systemName: "photo")
-                                .foregroundStyle(campusTheme.textMuted)
-                        }
-                }
+            ListingImage(url: imageURLs.first) {
+                campusTheme.elevatedSurface
+                    .overlay {
+                        Image(systemName: "photo")
+                            .foregroundStyle(campusTheme.textMuted)
+                    }
             }
             .frame(width: 84, height: 84)
             .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
@@ -717,36 +712,43 @@ struct ProductDetailView: View {
 
     private func buyerScroll(_ product: Product) -> some View {
         ScrollView(showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 16) {
-                imageHero
-
-                VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
                     if let brand = product.brand?.trimmingCharacters(in: .whitespacesAndNewlines), !brand.isEmpty {
-                        Text(brand.uppercased())
-                            .font(Theme.syne(11, weight: .semibold))
-                            .tracking(0.6)
+                        Text(brand)
+                            .font(Theme.syne(12, weight: .medium))
                             .foregroundStyle(campusTheme.textMuted)
                     }
-                    Text(product.title)
-                        .font(Theme.syne(24, weight: .bold))
-                        .foregroundStyle(campusTheme.textPrimary)
-
-                    if product.hasDiscount, let pct = product.discountPercent {
-                        Text("\(pct)% off")
-                            .font(Theme.syne(11, weight: .bold))
-                            .foregroundStyle(campusTheme.tint)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(campusTheme.primary.opacity(0.12))
-                            .clipShape(Capsule())
+                    HStack(alignment: .center, spacing: 10) {
+                        Text(product.title)
+                            .font(Theme.syne(22, weight: .bold))
+                            .foregroundStyle(campusTheme.textPrimary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 0)
+                        if product.hasDiscount, let pct = product.discountPercent {
+                            Text("\(pct)% off")
+                                .font(Theme.syne(11, weight: .bold))
+                                .foregroundStyle(campusTheme.textPrimary)
+                                .fixedSize()
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(Capsule().fill(campusTheme.textPrimary.opacity(0.12)))
+                        }
                     }
                 }
+                .padding(.horizontal, 20)
+
+                // Edge to edge; a pinched photo grows over everything below it.
+                imageHero
+                    .zIndex(1)
 
                 metaChips(product)
-                descriptionBlock(product)
-                sellerCard(product)
+                Group {
+                    descriptionBlock(product)
+                    sellerCard(product)
+                }
+                .padding(.horizontal, 16)
             }
-            .padding(.horizontal, 20)
             .padding(.top, 8)
             .padding(.bottom, 24)
         }
@@ -756,34 +758,42 @@ struct ProductDetailView: View {
     }
 
     private var imageHero: some View {
-        ZStack(alignment: .bottomTrailing) {
-            ZStack(alignment: isOwner ? .bottom : .bottomLeading) {
-                Group {
-                    if imageURLs.isEmpty {
-                        Color.white.opacity(0.08)
-                    } else {
-                        TabView(selection: $imageIndex) {
-                            ForEach(Array(imageURLs.enumerated()), id: \.offset) { idx, url in
-                                AsyncImage(url: URL(string: url)) { phase in
-                                    switch phase {
-                                    case .success(let image):
-                                        image.resizable().scaledToFill()
-                                    default:
-                                        Color.white.opacity(0.08)
+        PinchZoomPhoto {
+            Group {
+                if imageURLs.isEmpty {
+                    Color.white.opacity(0.08)
+                } else {
+                    TabView(selection: $imageIndex) {
+                        ForEach(Array(imageURLs.enumerated()), id: \.offset) { idx, url in
+                            // Always the full screen width, starting at the top edge.
+                            Color.clear
+                                .overlay(alignment: .top) {
+                                    ListingImage(url: url, pixels: ListingImageLoader.heroPixels, contentMode: .fit) {
+                                        Color.clear
                                     }
+                                    .fixedSize(horizontal: false, vertical: true)
                                 }
+                                .clipped()
                                 .tag(idx)
-                            }
                         }
-                        .tabViewStyle(.page(indexDisplayMode: .never))
-                        .contentShape(Rectangle())
-                        .onTapGesture { showPhotoViewer = true }
+                    }
+                    .tabViewStyle(.page(indexDisplayMode: .never))
+                    .contentShape(Rectangle())
+                    .onTapGesture { showPhotoViewer = true }
+                    .task(id: imageURLs) {
+                        // Load every photo up front so swiping never lands on a blank page.
+                        for url in imageURLs {
+                            _ = await ListingImageLoader.shared.image(url, pixels: ListingImageLoader.heroPixels)
+                        }
                     }
                 }
-                .frame(maxWidth: .infinity)
-                .aspectRatio(0.92, contentMode: .fit)
-                .clipped()
-
+            }
+            .frame(maxWidth: .infinity)
+            // Same 4:5 height for every photo on every listing.
+            .aspectRatio(0.8, contentMode: .fit)
+            .clipped()
+        } controls: {
+            HStack(alignment: .center) {
                 if imageURLs.count > 1 {
                     HStack(spacing: 6) {
                         ForEach(0..<imageURLs.count, id: \.self) { idx in
@@ -792,24 +802,18 @@ struct ProductDetailView: View {
                                 .frame(width: idx == imageIndex ? 16 : 6, height: 6)
                         }
                     }
-                    .padding(.bottom, isOwner ? 14 : 29)
-                    .padding(.leading, isOwner ? 0 : 16)
+                    .shadow(color: .black.opacity(0.35), radius: 3)
+                    .allowsHitTesting(false)
                 }
-            }
-            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .stroke(cardStroke, lineWidth: 1)
-            )
-
-            if !isOwner {
+                Spacer(minLength: 0)
                 ListingLikePill(
                     isLiked: isLiked,
                     count: stats.likes,
                     onLike: { Task { await toggleLike() } }
                 )
-                .padding(12)
             }
+            .padding(.leading, 16)
+            .padding([.trailing, .bottom], 12)
         }
     }
 
@@ -830,6 +834,7 @@ struct ProductDetailView: View {
                                 .overlay(Capsule().stroke(cardStroke, lineWidth: 1))
                         }
                     }
+                    .padding(.horizontal, 16)
                 }
             }
         }
@@ -838,7 +843,7 @@ struct ProductDetailView: View {
     private func descriptionBlock(_ product: Product) -> some View {
         let desc = (product.description ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         return VStack(alignment: .leading, spacing: 8) {
-            Text("About")
+            Text("about")
                 .font(Theme.syne(15, weight: .bold))
                 .foregroundStyle(campusTheme.textPrimary)
             Text(desc.isEmpty || desc == " " ? "No description provided." : desc)
@@ -848,11 +853,11 @@ struct ProductDetailView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)
-        .background(glassFill)
-        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .background(campusTheme.glass)
+        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .stroke(cardStroke, lineWidth: 1)
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                .stroke(campusTheme.border, lineWidth: 1)
         )
     }
 
@@ -893,11 +898,11 @@ struct ProductDetailView: View {
                     .foregroundStyle(campusTheme.textMuted)
             }
             .padding(14)
-            .background(glassFill)
-            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .background(campusTheme.glass)
+            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .stroke(cardStroke, lineWidth: 1)
+                RoundedRectangle(cornerRadius: 24, style: .continuous)
+                    .stroke(campusTheme.border, lineWidth: 1)
             )
         }
         .buttonStyle(BouncyButtonStyle(pressedScale: 0.98))
@@ -906,10 +911,6 @@ struct ProductDetailView: View {
     @ViewBuilder
     private func buyerBottomBar(_ product: Product) -> some View {
         VStack(spacing: 0) {
-            Rectangle()
-                .fill(campusTheme.border)
-                .frame(height: 1)
-
             HStack(alignment: .center, spacing: 12) {
                 let sold = product.isSold == true
                 VStack(alignment: .leading, spacing: 2) {
@@ -945,12 +946,7 @@ struct ProductDetailView: View {
                         .font(.system(size: 16, weight: .semibold))
                         .foregroundStyle(campusTheme.textPrimary)
                         .frame(width: 48, height: 48)
-                        .background(campusTheme.surface)
-                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                .stroke(campusTheme.border.opacity(1), lineWidth: 1.5)
-                        )
+                        .background(Circle().fill(campusTheme.textPrimary.opacity(0.1)))
                 }
                 .buttonStyle(BouncyButtonStyle(pressedScale: 0.97))
                 .disabled(product.user?.id == nil)
@@ -992,18 +988,18 @@ struct ProductDetailView: View {
                         .foregroundStyle(
                             sold && confirmedMeetupForListing == nil
                             ? campusTheme.textMuted
-                            : (hasPendingMeetupRequest ? campusTheme.textPrimary : .white)
+                            : (hasPendingMeetupRequest ? campusTheme.textPrimary : campusTheme.background)
                         )
                         .frame(maxWidth: .infinity)
                         .frame(height: 48)
                         .background(
                             sold && confirmedMeetupForListing == nil
                             ? campusTheme.elevatedSurface
-                            : (hasPendingMeetupRequest ? campusTheme.surface : campusTheme.primary)
+                            : (hasPendingMeetupRequest ? campusTheme.surface : campusTheme.textPrimary)
                         )
-                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .clipShape(Capsule())
                         .overlay(
-                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            Capsule()
                                 .stroke(
                                     (sold && confirmedMeetupForListing == nil) || hasPendingMeetupRequest
                                     ? campusTheme.border
@@ -1020,9 +1016,10 @@ struct ProductDetailView: View {
                 )
                 .opacity(sold && confirmedMeetupForListing == nil ? 0.72 : 1)
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 12)
-            .padding(.bottom, activePayment?.canPay == true || (activePayment?.active == true && activePayment?.role == "buyer") ? 8 : 12)
+            .padding(.leading, 20)
+            .padding(.trailing, 10)
+            .padding(.top, 10)
+            .padding(.bottom, activePayment?.canPay == true || (activePayment?.active == true && activePayment?.role == "buyer") ? 8 : 10)
 
             if activePayment?.canPay == true, product.isSold != true {
                 Button {
@@ -1038,10 +1035,10 @@ struct ProductDetailView: View {
                     .frame(height: 46)
                     .background(glassFill)
                     .overlay(
-                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        Capsule()
                             .stroke(cardStroke, lineWidth: 1)
                     )
-                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .clipShape(Capsule())
                 }
                 .buttonStyle(BouncyButtonStyle(pressedScale: 0.97))
                 .disabled(isPaymentBusy)
@@ -1057,10 +1054,20 @@ struct ProductDetailView: View {
             }
         }
         .background(
-            campusTheme.background.opacity(0.94)
-                .background(.ultraThinMaterial)
-                .ignoresSafeArea(edges: .bottom)
+            RoundedRectangle(cornerRadius: 34, style: .continuous)
+                .fill(.ultraThinMaterial)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 34, style: .continuous)
+                        .fill(campusTheme.background.opacity(0.55))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 34, style: .continuous)
+                        .stroke(campusTheme.border, lineWidth: 1)
+                )
+                .shadow(color: .black.opacity(0.25), radius: 12, y: 6)
         )
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
     }
 
     private var meetupRequestButtonTitle: String {
@@ -1405,6 +1412,13 @@ struct ProductDetailView: View {
     }
 
     private func load() async {
+        // Show what the feed already loaded, then refresh it below.
+        var isPreview = false
+        if product == nil, let known = SupabaseProductService.knownProduct(id: productId),
+           !blockStore.isHidden(known.user?.id) {
+            product = known
+            isPreview = true
+        }
         let showSkeleton = product == nil
         if showSkeleton { isLoading = true }
         errorMessage = nil
@@ -1425,6 +1439,8 @@ struct ProductDetailView: View {
                 sellerRating = ReviewSummary(reviews: reviews)
             }
         } catch {
+            // Never leave a listing we could not confirm on screen, it may be deleted.
+            if isPreview, !Task.isCancelled { product = nil }
             errorMessage = error.localizedDescription
         }
     }

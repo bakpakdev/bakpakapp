@@ -31,6 +31,8 @@ struct ProfileView: View {
     @State private var products: [Product] = []
     @State private var activeTab: ProfileContentTab = .closet
     @State private var loadingListings = true
+    /// False until listings really loaded, so a failed load isn't mistaken for "never listed".
+    @State private var listingsKnown = false
     @State private var rankSnapshot: SellerRankSnapshot?
     @State private var loadingRank = false
     @State private var reviews: [SellerReview] = []
@@ -38,6 +40,7 @@ struct ProfileView: View {
     @State private var payoutStatus: PayoutAccountStatus?
     @State private var loadingBalance = false
     @State private var showShareCloset = false
+    @State private var showRankIntro = false
     @State private var contentWidth: CGFloat = UIScreen.main.bounds.width
 
     private let feedColumns = 3
@@ -154,6 +157,15 @@ struct ProfileView: View {
         }
         .onChange(of: authVM.user?.id) { _ in
             products = []
+            listingsKnown = false
+        }
+        .sheet(isPresented: $showRankIntro) {
+            rankIntroSheet
+                .environment(\.campusTheme, campusTheme)
+                .presentationDetents([.height(370)])
+                .presentationDragIndicator(.visible)
+                .presentationCornerRadius(38)
+                .presentationBackground(.ultraThinMaterial)
         }
         .fullScreenCover(isPresented: $showShareCloset) {
             ShareClosetSheet(
@@ -312,43 +324,120 @@ struct ProfileView: View {
         .frame(maxWidth: .infinity)
     }
 
-    // MARK: Quick chips (balance, rank, liked)
+    // MARK: Campus rank intro
+
+    /// The rankings open after your first listing; your first sale gives you a rank.
+    private var needsFirstListing: Bool {
+        listingsKnown && products.isEmpty && (rankSnapshot?.soldCount ?? 0) == 0
+    }
+
+    private var rankIntroSheet: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("join the campus rank")
+                .font(Theme.syne(24, weight: .bold))
+                .foregroundStyle(campusTheme.textPrimary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+            Text("See who sells the most at \(campusTheme.shortName).")
+                .font(Theme.syne(14, weight: .medium))
+                .foregroundStyle(campusTheme.textMuted)
+                .padding(.top, 6)
+
+            VStack(alignment: .leading, spacing: 18) {
+                rankIntroStep(icon: "tag", title: "List something to see it", detail: "Post your first item and the rankings open up.")
+                rankIntroStep(icon: "trophy", title: "Sell something to join it", detail: "Your first sale paid through popup gets you a rank.")
+            }
+            .padding(18)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .usernameGlass(22)
+            .padding(.top, 20)
+
+            Spacer(minLength: 16)
+
+            UsernamePillButton(title: "list something") {
+                Motion.haptic(.light)
+                showRankIntro = false
+                appState.selectedTab = .sell
+            }
+        }
+        .padding(.horizontal, 22)
+        .padding(.top, 34)
+        .padding(.bottom, 12)
+    }
+
+    private func rankIntroStep(icon: String, title: String, detail: String) -> some View {
+        HStack(alignment: .top, spacing: 14) {
+            Image(systemName: icon)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(campusTheme.textPrimary)
+                .frame(width: 38, height: 38)
+                .background(Circle().fill(campusTheme.glassInset))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .font(Theme.syne(15, weight: .bold))
+                    .foregroundStyle(campusTheme.textPrimary)
+                Text(detail)
+                    .font(Theme.syne(13, weight: .medium))
+                    .foregroundStyle(campusTheme.textMuted)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    // MARK: Quick chips (balance, liked, rank)
 
     private var quickChips: some View {
-        HStack(spacing: 8) {
-            quickChip(
-                icon: "wallet.pass",
-                value: "$\(formattedMoney(payoutStatus?.totalDollars ?? 0))",
-                caption: (payoutStatus?.clearingCents ?? 0) > 0 ? "clearing" : "balance",
-                isLoading: loadingBalance && payoutStatus == nil,
-                accessibilityHint: "How you get paid"
-            ) {
-                appState.path.append(.sellerCashOutSetup)
-            }
+        VStack(spacing: 8) {
+            HStack(spacing: 8) {
+                quickChip(
+                    icon: "wallet.pass",
+                    value: "$\(formattedMoney(payoutStatus?.totalDollars ?? 0))",
+                    caption: (payoutStatus?.clearingCents ?? 0) > 0 ? "clearing" : "balance",
+                    isLoading: loadingBalance && payoutStatus == nil,
+                    accessibilityHint: "How you get paid"
+                ) {
+                    appState.path.append(.sellerCashOutSetup)
+                }
 
-            quickChip(
-                icon: "trophy",
-                value: soldCount == 0 ? "Join" : (rankSnapshot?.rankHeadlinePrimary ?? "—"),
-                caption: "campus rank",
-                isLoading: loadingRank && rankSnapshot == nil && soldCount > 0,
-                accessibilityHint: soldCount == 0 ? "Start selling" : "Leaderboard"
-            ) {
-                if soldCount == 0 {
-                    appState.selectedTab = .sell
-                } else {
-                    appState.path.append(.leaderboard)
+                quickChip(
+                    icon: "heart",
+                    value: "Liked",
+                    caption: "items",
+                    accessibilityHint: "Pieces you've hearted"
+                ) {
+                    appState.openProfileLikes()
                 }
             }
 
             quickChip(
-                icon: "heart",
-                value: "Liked",
-                caption: "items",
-                accessibilityHint: "Pieces you've hearted"
+                icon: "trophy",
+                value: rankTitle,
+                caption: rankCaption,
+                isLoading: loadingRank && rankSnapshot == nil && soldCount > 0,
+                showsChevron: true,
+                accessibilityHint: needsFirstListing ? "How to join" : "Leaderboard"
             ) {
-                appState.openProfileLikes()
+                if needsFirstListing {
+                    showRankIntro = true
+                } else {
+                    appState.path.append(.leaderboard)
+                }
             }
         }
+    }
+
+    private var canJoinRank: Bool { listingsKnown && soldCount == 0 && rankSnapshot?.rank == nil }
+
+    private var rankTitle: String {
+        if let rank = rankSnapshot?.rank { return "#\(rank) on campus" }
+        return canJoinRank ? "Join the campus rank" : "Campus rank"
+    }
+
+    private var rankCaption: String {
+        if needsFirstListing { return "list something to see it" }
+        return canJoinRank ? "sell something to join" : "see the rankings"
     }
 
     private func quickChip(
@@ -356,6 +445,7 @@ struct ProfileView: View {
         value: String,
         caption: String,
         isLoading: Bool = false,
+        showsChevron: Bool = false,
         accessibilityHint: String,
         action: @escaping () -> Void
     ) -> some View {
@@ -382,13 +472,21 @@ struct ProfileView: View {
                             .minimumScaleFactor(0.6)
                     }
                     Text(caption)
-                        .font(Theme.syne(10, weight: .medium))
+                        .font(Theme.syne(11, weight: .medium))
                         .foregroundStyle(campusTheme.textMuted)
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
                 }
 
                 Spacer(minLength: 0)
+
+                if showsChevron {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(campusTheme.textMuted)
+                        .padding(.trailing, 5)
+                        .accessibilityHidden(true)
+                }
             }
             .foregroundStyle(campusTheme.textPrimary)
             .padding(.horizontal, 9)
@@ -660,6 +758,7 @@ struct ProfileView: View {
             let fetched = try await ProductService().userProducts(userId: uid, school: campusTheme.schoolID)
             await MainActor.run {
                 products = fetched
+                listingsKnown = true
                 loadingListings = false
                 var s = stats
                 s.products = fetched.count
@@ -676,6 +775,7 @@ struct ProfileView: View {
             }
             await MainActor.run {
                 products = []
+                listingsKnown = false
                 loadingListings = false
             }
         }

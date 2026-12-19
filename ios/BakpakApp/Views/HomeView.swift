@@ -73,9 +73,7 @@ struct HomeProductImage: View {
     let product: Product
 
     var body: some View {
-        AsyncImage(url: URL(string: product.primaryListingImage?.url ?? "")) { image in
-            image.resizable().scaledToFill()
-        } placeholder: {
+        ListingImage(url: product.primaryListingImage?.url) {
             SoftListingImagePlaceholder()
         }
     }

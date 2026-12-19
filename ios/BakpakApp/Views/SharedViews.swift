@@ -1,4 +1,101 @@
 import SwiftUI
+import ImageIO
+
+/// Loads listing photos once, shrinks them off the main thread and keeps them in memory,
+/// so scrolling back or opening a listing shows them right away.
+actor ListingImageLoader {
+    static let shared = ListingImageLoader()
+    static let cardPixels = 700
+    static let heroPixels = 1400
+    static let zoomPixels = 3000
+
+    private nonisolated(unsafe) static let memory: NSCache<NSString, UIImage> = {
+        let cache = NSCache<NSString, UIImage>()
+        cache.totalCostLimit = 150 * 1024 * 1024
+        return cache
+    }()
+
+    private static let session: URLSession = {
+        let config = URLSessionConfiguration.default
+        config.urlCache = URLCache(memoryCapacity: 0, diskCapacity: 300 * 1024 * 1024, directory: nil)
+        // Every upload gets its own file name, so a saved photo never goes stale.
+        config.requestCachePolicy = .returnCacheDataElseLoad
+        return URLSession(configuration: config)
+    }()
+
+    private var inFlight: [String: Task<UIImage?, Never>] = [:]
+
+    private static func key(_ url: String, _ pixels: Int) -> String { "\(pixels)|\(url)" }
+
+    /// The photo at this size, or the sharpest other size already in memory.
+    nonisolated static func cached(_ url: String, pixels: Int) -> UIImage? {
+        for size in [pixels, zoomPixels, heroPixels, cardPixels] {
+            if let image = memory.object(forKey: key(url, size) as NSString) { return image }
+        }
+        return nil
+    }
+
+    func image(_ url: String, pixels: Int) async -> UIImage? {
+        let key = Self.key(url, pixels)
+        if let hit = Self.memory.object(forKey: key as NSString) { return hit }
+        if let running = inFlight[key] { return await running.value }
+        guard let remote = URL(string: url) else { return nil }
+        let task = Task.detached(priority: .userInitiated) { () -> UIImage? in
+            guard let (data, response) = try? await Self.session.data(from: remote),
+                  (response as? HTTPURLResponse)?.statusCode == 200,
+                  let image = Self.downsample(data, pixels: pixels) else { return nil }
+            let cost = (image.cgImage?.bytesPerRow ?? 0) * (image.cgImage?.height ?? 0)
+            Self.memory.setObject(image, forKey: key as NSString, cost: cost)
+            return image
+        }
+        inFlight[key] = task
+        let image = await task.value
+        inFlight[key] = nil
+        return image
+    }
+
+    private static func downsample(_ data: Data, pixels: Int) -> UIImage? {
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: pixels,
+        ]
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        return UIImage(cgImage: cgImage)
+    }
+}
+
+/// Listing photo that fills its frame by default, backed by `ListingImageLoader`.
+struct ListingImage<Placeholder: View>: View {
+    let url: String?
+    var pixels = ListingImageLoader.cardPixels
+    var contentMode: ContentMode = .fill
+    @ViewBuilder let placeholder: () -> Placeholder
+    @State private var loaded: (url: String, image: UIImage)?
+
+    private var current: UIImage? {
+        guard let url else { return nil }
+        if let loaded, loaded.url == url { return loaded.image }
+        return ListingImageLoader.cached(url, pixels: pixels)
+    }
+
+    var body: some View {
+        ZStack {
+            if let current {
+                Image(uiImage: current).resizable().aspectRatio(contentMode: contentMode)
+            } else {
+                placeholder()
+            }
+        }
+        .task(id: url) {
+            guard let url, !url.isEmpty,
+                  let image = await ListingImageLoader.shared.image(url, pixels: pixels) else { return }
+            loaded = (url, image)
+        }
+    }
+}
 
 /// Single continuous bubble path with a small bottom-corner tip (strokes cleanly).
 struct ChatBubbleShape: Shape {
@@ -106,9 +203,7 @@ struct ProductCardView: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            AsyncImage(url: URL(string: product.images?.first?.url ?? "")) { image in
-                image.resizable().scaledToFill()
-            } placeholder: {
+            ListingImage(url: product.images?.first?.url) {
                 campusTheme.elevatedSurface
             }
             .frame(width: 72, height: 72)
@@ -153,9 +248,7 @@ struct ShopProductCell: View {
     var body: some View {
         Button(action: onTap) {
             ZStack {
-                AsyncImage(url: URL(string: primaryImage?.url ?? "")) { img in
-                    img.resizable().scaledToFill()
-                } placeholder: {
+                ListingImage(url: primaryImage?.url) {
                     campusTheme.elevatedSurface
                 }
                 .frame(width: itemSize, height: itemSize * 1.33)
